@@ -131,6 +131,8 @@ final class IslandModel: ObservableObject {
     var pointerEvents = 0
     /// Lets a test pretend the system's island is a given width for a while.
     var systemHeldUntil = Date.distantPast
+    /// Control messages for the iPhone bridge (`_Phone…`) are passed on to it.
+    var phoneControl: ((String, [String: Any]) -> Void)?
     /// Lets a test place a pretend pointer, in screen coordinates.
     var simulatePointer: ((CGPoint) -> Void)?
 
@@ -485,6 +487,6 @@ final class IslandModel: ObservableObject {
         case "_Quit":
             NSApp.terminate(nil)
         default:
-            break
+            if name.hasPrefix("_Phone") { phoneControl?(name, e) }
         }
     }}

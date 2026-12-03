@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = IslandModel()
     private var controller: IslandPanelController?
     private var server: EventServer?
+    private var phone: PhoneBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(atPath: Paths.dir, withIntermediateDirectories: true)
@@ -29,7 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { try server.start() } catch { NSLog("Clawd Island: could not open socket: \(error)") }
         self.server = server
 
-        let controller = IslandPanelController(model: model)
+        let phone = PhoneBridge(model: model)
+        self.phone = phone
+        model.phoneControl = { [weak phone] name, event in phone?.control(name, event) }
+
+        let controller = IslandPanelController(model: model, phone: phone)
         controller.show()
         self.controller = controller
     }

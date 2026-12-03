@@ -1,0 +1,408 @@
+import AppKit
+import Combine
+
+/// What the phone shows. The keys of `json` are the wire format of the Live Activity's
+/// content state — keep them in step with ClawdActivityAttributes.ContentState in ios/Shared.
+struct PhoneState: Equatable {
+    var phase: String
+    var headline: String
+    var detail: String
+    var project: String
+    var stepsDone: Int
+    var stepsTotal: Int
+    var startedAt: Double
+    var finishedAfter: Double
+
+    init(phase: String, headline: String, detail: String, project: String,
+         stepsDone: Int = 0, stepsTotal: Int = 0, startedAt: Double = 0, finishedAfter: Double = 0) {
+        self.phase = phase
+        self.headline = headline
+        self.detail = detail
+        self.project = project
+        self.stepsDone = stepsDone
+        self.stepsTotal = stepsTotal
+        self.startedAt = startedAt
+        self.finishedAfter = finishedAfter
+    }
+
+    init(_ s: Session) {
+        switch s.phase {
+        case .waiting: phase = "waiting"
+        case .done, .idle: phase = "done"
+        case .thinking: phase = "thinking"
+        case .working: phase = "working"
+        }
+        headline = String(s.headline.prefix(80))
+        detail = String(s.subline.prefix(80))
+        project = s.project
+        stepsDone = s.completed
+        stepsTotal = s.total
+        startedAt = s.turnStart?.timeIntervalSince1970 ?? 0
+        if let start = s.turnStart, let end = s.turnEnd {
+            finishedAfter = end.timeIntervalSince(start)
+        } else {
+            finishedAfter = 0
+        }
+    }
+
+    func json(beat: Int) -> [String: Any] {
+        ["phase": phase, "headline": headline, "detail": detail, "project": project,
+         "stepsDone": stepsDone, "stepsTotal": stepsTotal,
+         "startedAt": startedAt, "finishedAfter": finishedAfter, "beat": beat]
+    }
+}
+
+/// Mirrors the island onto a paired iPhone as a Live Activity.
+///
+/// One activity follows the session the island is showing. It starts once a turn has been
+/// running for a little while (quick back-and-forth never reaches the phone) or the moment
+/// Claude needs you, is kept up to date over a broadcast channel, and ends a couple of
+/// minutes after the turn finishes. Nothing comes back from the phone: if you swipe the
+/// activity away, the next one appears with the next long turn.
+@MainActor
+final class PhoneBridge {
+    private let model: IslandModel
+    private var pairing: PhonePairing?
+    private var client: APNsClient?
+    private var watching: AnyCancellable?
+
+    private var live = false
+    private var liveSince = Date.distantPast
+    private var sent: PhoneState?
+    private var lastSend = Date.distantPast
+    private var beat = 0
+    private var startWork: DispatchWorkItem?
+    private var updateWork: DispatchWorkItem?
+    private var endWork: DispatchWorkItem?
+
+    /// A turn shorter than this never starts an activity.
+    static let startDelay: TimeInterval = 20
+    /// Routine updates (a new tool call) go out at most this often, at low priority.
+    static let routineInterval: TimeInterval = 12
+    /// How long "Done" stays in the island before the activity ends.
+    static let lingerAfterDone: TimeInterval = 120
+    /// iOS ends an activity after eight hours; start a fresh one before that.
+    static let maxLifetime: TimeInterval = 7.5 * 3600
+
+    private static var file: String { Paths.dir + "/iphone.json" }
+    private static var log: String { Paths.dir + "/iphone.log" }
+
+    init(model: IslandModel) {
+        self.model = model
+        if let data = FileManager.default.contents(atPath: Self.file),
+           let saved = try? JSONDecoder().decode(PhonePairing.self, from: data) {
+            pairing = saved
+            connect()
+        }
+        watching = model.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.evaluate() }
+        }
+    }
+
+    // MARK: Pairing (driven from the island's menu)
+
+    var pairedDevice: String? { pairing?.device }
+    var hasKey: Bool { APNsClient.findKey(in: Paths.dir) != nil }
+
+    var isEnabled: Bool {
+        get { pairing?.enabled ?? false }
+        set {
+            guard pairing != nil else { return }
+            pairing?.enabled = newValue
+            save()
+            if !newValue { end() }
+        }
+    }
+
+    /// Reads a pairing code from the clipboard, sets up the channel, and says hello on the phone.
+    /// Returns a sentence for the user either way.
+    func pairFromClipboard() async -> String {
+        guard let text = NSPasteboard.general.string(forType: .string),
+              var fresh = PhonePairing.decode(pairingCode: text) else {
+            return "The clipboard doesn't hold a pairing code. Open Clawd Island on your iPhone, tap Copy pairing code, wait a moment for it to reach this Mac, and try again."
+        }
+        guard let keyFile = APNsClient.findKey(in: Paths.dir) else {
+            return "Your push key is missing. Download the AuthKey_….p8 file from your Apple Developer account and put it in \(Paths.dir)."
+        }
+        do {
+            // Keep the channel when re-pairing the same app; otherwise make a new one.
+            if let old = pairing, old.bundle == fresh.bundle, old.environment == fresh.environment {
+                fresh.channel = old.channel
+            }
+            var client = try APNsClient(pairing: fresh, keyFile: keyFile)
+            if fresh.channel == nil {
+                fresh.channel = try await client.createChannel()
+                client = try APNsClient(pairing: fresh, keyFile: keyFile)
+            }
+            pairing = fresh
+            self.client = client
+            save()
+
+            let hello = PhoneState(phase: "done", headline: "Paired with \(Self.machine)",
+                                   detail: "Clawd appears here while Claude works.", project: "Clawd Island")
+            try await client.start(body: startBody(hello, title: "Clawd Island", text: "Paired with \(Self.machine)."))
+            noteStarted(hello)
+            scheduleEnd(after: 12)
+            record("paired with \(fresh.device)")
+            return "Paired with \(fresh.device). Clawd should appear in its Dynamic Island for a few seconds now."
+        } catch {
+            record("pairing failed: \(error)")
+            return "Pairing didn't work. \(error)"
+        }
+    }
+
+    /// Scripting hooks, sent over the island's socket: `_PhonePair` pairs from the clipboard and
+    /// writes the outcome to `path`; `_PhoneTest` plays the test session.
+    func control(_ name: String, _ event: [String: Any]) {
+        switch name {
+        case "_PhonePair":
+            Task {
+                let message = await pairFromClipboard()
+                if let path = event["path"] as? String { try? message.write(toFile: path, atomically: true, encoding: .utf8) }
+            }
+        case "_PhoneTest":
+            sendTest()
+        default:
+            break
+        }
+    }
+
+    /// Plays a short pretend session on the phone.
+    func sendTest() {
+        guard let client, pairing?.channel != nil, !live else { return }
+        let start = Date().timeIntervalSince1970
+        let first = PhoneState(phase: "working", headline: "Test from \(Self.machine)", detail: "Checking the connection",
+                               project: "Clawd Island", stepsDone: 0, stepsTotal: 2, startedAt: start)
+        Task {
+            do {
+                try await client.start(body: startBody(first, title: "Clawd Island", text: "Test from \(Self.machine)."))
+                noteStarted(first)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                var next = first
+                next.stepsDone = 1
+                next.detail = "Still here"
+                send(next, priority: 10, alert: nil)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                next.phase = "done"
+                next.headline = "Done"
+                next.detail = "The connection works."
+                next.stepsDone = 2
+                next.finishedAfter = 10
+                send(next, priority: 10, alert: nil)
+                scheduleEnd(after: 8)
+            } catch {
+                record("test failed: \(error)")
+            }
+        }
+    }
+
+    private func connect() {
+        guard let pairing, let keyFile = APNsClient.findKey(in: Paths.dir) else { return }
+        client = try? APNsClient(pairing: pairing, keyFile: keyFile)
+    }
+
+    private func save() {
+        guard let pairing, let data = try? JSONEncoder().encode(pairing) else { return }
+        FileManager.default.createFile(atPath: Self.file, contents: data, attributes: [.posixPermissions: 0o600])
+    }
+
+    // MARK: Following the island
+
+    private func evaluate() {
+        guard client != nil, let pairing, pairing.enabled, pairing.channel != nil else { return }
+        let session = model.primary
+
+        if let s = session, s.isActive {
+            endWork?.cancel()
+            endWork = nil
+            let state = PhoneState(s)
+            if live {
+                if Date().timeIntervalSince(liveSince) > Self.maxLifetime {
+                    end()
+                    start(state)
+                } else {
+                    push(state)
+                }
+            } else if s.phase == .waiting {
+                // Claude needs you: worth the phone's attention however short the turn.
+                startWork?.cancel()
+                startWork = nil
+                start(state)
+            } else if startWork == nil {
+                let age = s.turnStart.map { Date().timeIntervalSince($0) } ?? 0
+                let work = DispatchWorkItem { [weak self] in
+                    self?.startWork = nil
+                    self?.startIfStillBusy()
+                }
+                startWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.5, Self.startDelay - age), execute: work)
+            }
+        } else {
+            startWork?.cancel()
+            startWork = nil
+            guard live else { return }
+            if let s = session, s.phase == .done {
+                push(PhoneState(s))
+                if endWork == nil { scheduleEnd(after: Self.lingerAfterDone) }
+            } else if endWork == nil {
+                end()
+            }
+        }
+    }
+
+    private func startIfStillBusy() {
+        guard !live, let s = model.primary, s.isActive else { return }
+        start(PhoneState(s))
+    }
+
+    private func start(_ state: PhoneState) {
+        guard let client else { return }
+        let waiting = state.phase == "waiting"
+        let body = startBody(state, title: waiting ? "Claude needs you" : "Claude is working",
+                             text: "\(state.headline) · \(state.project)", sound: waiting)
+        noteStarted(state)
+        Task {
+            do {
+                try await client.start(body: body)
+                // The phone subscribes to the channel a moment after it starts; send the
+                // current picture again once it has, in case an early update slipped past.
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                if live, let s = model.primary, s.phase != .idle { send(PhoneState(s), priority: 5, alert: nil) }
+            } catch {
+                record("start failed: \(error)")
+                live = false
+                sent = nil
+            }
+        }
+    }
+
+    private func noteStarted(_ state: PhoneState) {
+        live = true
+        liveSince = Date()
+        sent = state
+        lastSend = Date()
+    }
+
+    /// Step changes and anything that needs you go out at once; a new tool-call label waits its turn.
+    private func push(_ state: PhoneState) {
+        guard state != sent else { return }
+        let important = sent.map {
+            state.phase != $0.phase || state.stepsDone != $0.stepsDone || state.stepsTotal != $0.stepsTotal
+        } ?? true
+
+        if important {
+            updateWork?.cancel()
+            updateWork = nil
+            send(state, priority: 10, alert: alert(for: state))
+        } else if updateWork == nil {
+            let work = DispatchWorkItem { [weak self] in
+                self?.updateWork = nil
+                self?.flushRoutine()
+            }
+            updateWork = work
+            let wait = max(0.2, Self.routineInterval - Date().timeIntervalSince(lastSend))
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+        }
+    }
+
+    private func flushRoutine() {
+        guard live, let s = model.primary, s.isActive else { return }
+        let state = PhoneState(s)
+        if state != sent { send(state, priority: 5, alert: nil) }
+    }
+
+    private func alert(for state: PhoneState) -> [String: Any]? {
+        guard state.phase != sent?.phase else { return nil }
+        switch state.phase {
+        case "waiting":
+            return ["title": "Claude needs you", "body": "\(state.headline) · \(state.project)", "sound": "default"]
+        case "done":
+            return ["title": "Claude is done", "body": state.detail.isEmpty ? state.project : state.detail, "sound": "default"]
+        default:
+            return nil
+        }
+    }
+
+    private func scheduleEnd(after seconds: TimeInterval) {
+        endWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.endWork = nil
+            self?.end()
+        }
+        endWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func end() {
+        updateWork?.cancel()
+        updateWork = nil
+        endWork?.cancel()
+        endWork = nil
+        guard live, let client else { return }
+        let last = sent ?? PhoneState(phase: "done", headline: "Done", detail: "", project: "")
+        live = false
+        sent = nil
+        let now = Date().timeIntervalSince1970
+        let aps: [String: Any] = ["timestamp": Int(now), "event": "end", "content-state": last.json(beat: beat), "dismissal-date": Int(now)]
+        guard let body = try? JSONSerialization.data(withJSONObject: ["aps": aps]) else { return }
+        Task {
+            do { try await client.broadcast(body: body, priority: 10) } catch { record("end failed: \(error)") }
+        }
+    }
+
+    // MARK: Payloads
+
+    private func send(_ state: PhoneState, priority: Int, alert: [String: Any]?) {
+        guard let client else { return }
+        beat += 1
+        sent = state
+        lastSend = Date()
+        let now = Date().timeIntervalSince1970
+        var aps: [String: Any] = [
+            "timestamp": Int(now), "event": "update",
+            "content-state": state.json(beat: beat),
+            // If updates stop arriving (Mac asleep, phone offline), the activity says so.
+            "stale-date": Int(now + 20 * 60),
+        ]
+        if let alert { aps["alert"] = alert }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["aps": aps]) else { return }
+        Task {
+            do { try await client.broadcast(body: body, priority: priority) } catch { record("update failed: \(error)") }
+        }
+    }
+
+    private func startBody(_ state: PhoneState, title: String, text: String, sound: Bool = false) -> Data {
+        beat += 1
+        let now = Date().timeIntervalSince1970
+        var alert: [String: Any] = ["title": title, "body": text]
+        if sound { alert["sound"] = "default" }
+        let aps: [String: Any] = [
+            "timestamp": Int(now), "event": "start",
+            "content-state": state.json(beat: beat),
+            "attributes-type": "ClawdActivityAttributes",
+            "attributes": ["machine": Self.machine],
+            "input-push-channel": pairing?.channel ?? "",
+            "stale-date": Int(now + 20 * 60),
+            "alert": alert,
+        ]
+        return (try? JSONSerialization.data(withJSONObject: ["aps": aps])) ?? Data()
+    }
+
+    private static var machine: String { Host.current().localizedName ?? "your Mac" }
+
+    /// A small rolling log, for working out why the phone stayed quiet.
+    private func record(_ line: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let entry = Data("\(stamp)  \(line)\n".utf8)
+        if let size = (try? FileManager.default.attributesOfItem(atPath: Self.log))?[.size] as? Int, size > 200_000 {
+            try? FileManager.default.removeItem(atPath: Self.log)
+        }
+        if let handle = FileHandle(forWritingAtPath: Self.log) {
+            handle.seekToEndOfFile()
+            handle.write(entry)
+            try? handle.close()
+        } else {
+            FileManager.default.createFile(atPath: Self.log, contents: entry, attributes: [.posixPermissions: 0o600])
+        }
+    }
+}

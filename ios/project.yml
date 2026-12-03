@@ -1,0 +1,64 @@
+# XcodeGen spec for the iPhone app. `./setup.sh` turns this into ClawdIsland.xcodeproj.
+name: ClawdIsland
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  ClawdIsland:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Clawd Island
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Lets this app show Live Activities, and receive updates more often than the default budget.
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        # Copied into the pairing code, so the Mac knows which app and push environment to address.
+        ClawdTeamID: $(DEVELOPMENT_TEAM)
+        ClawdAPNsEnvironment: $(CLAWD_APNS_ENVIRONMENT)
+    entitlements:
+      path: App/ClawdIsland.entitlements
+      properties:
+        aps-environment: $(CLAWD_APNS_ENVIRONMENT)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CLAWD_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: ClawdIslandWidgets
+  ClawdIslandWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Clawd Island
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CLAWD_BUNDLE_ID).widgets
+schemes:
+  ClawdIsland:
+    build:
+      targets:
+        ClawdIsland: all
+    run:
+      config: Debug

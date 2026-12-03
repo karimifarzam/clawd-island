@@ -1,0 +1,119 @@
+import ActivityKit
+import SwiftUI
+import UIKit
+
+/// Everything the Mac needs to reach this iPhone, and nothing else.
+///
+/// The Mac starts and updates the Live Activity by talking to Apple's push service
+/// directly, so the phone only has to hand over one thing: its push-to-start token.
+/// That travels as a pairing code on the clipboard (Universal Clipboard carries it to
+/// the Mac), so the two never need to find each other on a network.
+@MainActor
+final class Pairing: ObservableObject {
+    @Published private(set) var startToken: String?
+    @Published private(set) var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+    @Published private(set) var frequentUpdatesEnabled = ActivityAuthorizationInfo().frequentPushesEnabled
+    @Published private(set) var copied = false
+    @Published private(set) var previewing = false
+    /// Why the preview couldn't start, in iOS's words.
+    @Published private(set) var previewProblem: String?
+
+    private var preview: Activity<ClawdActivityAttributes>?
+    private static let previewName = "Preview"
+
+    init() {
+        // A preview that was cut short (the app was closed mid-way) would otherwise linger for hours.
+        Task {
+            for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == Self.previewName {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+        // Arrives shortly after first launch, and again whenever iOS rotates it.
+        Task { [weak self] in
+            for await token in Activity<ClawdActivityAttributes>.pushToStartTokenUpdates {
+                self?.startToken = token.map { String(format: "%02x", $0) }.joined()
+            }
+        }
+        Task { [weak self] in
+            for await enabled in ActivityAuthorizationInfo().activityEnablementUpdates {
+                self?.activitiesEnabled = enabled
+            }
+        }
+        Task { [weak self] in
+            for await enabled in ActivityAuthorizationInfo().frequentPushEnablementUpdates {
+                self?.frequentUpdatesEnabled = enabled
+            }
+        }
+    }
+
+    /// `clawd-island:` followed by base64 JSON: the token plus which app and push
+    /// environment it belongs to, read from this build so nothing is typed by hand.
+    var pairingCode: String? {
+        guard let startToken else { return nil }
+        let info = Bundle.main.infoDictionary ?? [:]
+        let payload: [String: Any] = [
+            "v": 1,
+            "token": startToken,
+            "bundle": Bundle.main.bundleIdentifier ?? "",
+            "team": info["ClawdTeamID"] as? String ?? "",
+            "environment": info["ClawdAPNsEnvironment"] as? String ?? "development",
+            "device": UIDevice.current.name,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return nil }
+        return "clawd-island:" + data.base64EncodedString()
+    }
+
+    func copyPairingCode() {
+        guard let code = pairingCode else { return }
+        UIPasteboard.general.string = code
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            copied = false
+        }
+    }
+
+    // MARK: Preview
+
+    /// Runs a short pretend session in the island, driven from the app itself, so you can
+    /// see how Clawd looks without the Mac. Leave the app (swipe up) to watch the island.
+    func runPreview() {
+        guard !previewing, activitiesEnabled else { return }
+        previewing = true
+        previewProblem = nil
+        let start = Date().timeIntervalSince1970
+        func state(_ phase: String, _ headline: String, _ detail: String, done: Int, beat: Int, took: Double = 0) -> ClawdActivityAttributes.ContentState {
+            .init(phase: phase, headline: headline, detail: detail, project: "my-app",
+                  stepsDone: done, stepsTotal: 3, startedAt: start, finishedAfter: took, beat: beat)
+        }
+        let script: [(seconds: Double, state: ClawdActivityAttributes.ContentState)] = [
+            (4, state("working", "Reproduce the failing test", "Running the test suite", done: 0, beat: 1)),
+            (4, state("working", "Fix the date parser", "Editing DateParser.swift", done: 1, beat: 2)),
+            (5, state("waiting", "Needs your permission", "Run the full test suite", done: 1, beat: 3)),
+            (4, state("working", "Run the full suite", "Running the test suite", done: 2, beat: 4)),
+            (6, state("done", "Done", "Finished in 23s · 9 tool calls", done: 3, beat: 5, took: 23)),
+        ]
+
+        Task {
+            defer { previewing = false }
+            do {
+                let first = state("thinking", "Thinking…", "my-app", done: 0, beat: 0)
+                let activity = try Activity.request(
+                    attributes: ClawdActivityAttributes(machine: Self.previewName),
+                    content: .init(state: first, staleDate: nil),
+                    pushType: nil)
+                preview = activity
+                try? await Task.sleep(for: .seconds(3))
+                for step in script {
+                    await activity.update(.init(state: step.state, staleDate: nil))
+                    try? await Task.sleep(for: .seconds(step.seconds))
+                }
+                await activity.end(nil, dismissalPolicy: .immediate)
+            } catch {
+                // Live Activities are switched off, or too many are already running.
+                previewProblem = error.localizedDescription
+            }
+            preview = nil
+        }
+    }
+}

@@ -92,6 +92,7 @@ final class IslandHostingView<Content: View>: NSHostingView<Content> {
 @MainActor
 final class IslandPanelController: NSObject {
     private let model: IslandModel
+    private let phone: PhoneBridge
     private let panel = IslandPanel()
     private var monitors: [Any] = []
     private var hoverIn: DispatchWorkItem?
@@ -100,8 +101,9 @@ final class IslandPanelController: NSObject {
     /// Window numbers already checked: is this one the system's island?
     private var islandWindows: [Int: Bool] = [:]
 
-    init(model: IslandModel) {
+    init(model: IslandModel, phone: PhoneBridge) {
         self.model = model
+        self.phone = phone
         super.init()
 
         let host = IslandHostingView(rootView: IslandRootView(model: model))
@@ -296,11 +298,42 @@ final class IslandPanelController: NSObject {
         announce.state = model.announce ? .on : .off
         let quit = NSMenuItem(title: "Quit Clawd Island", action: #selector(quit), keyEquivalent: "")
 
-        for item in [pin, announce, .separator(), quit] {
+        // iPhone: mirror the island onto a paired phone as a Live Activity.
+        var iphone: [NSMenuItem] = []
+        if let device = phone.pairedDevice {
+            let mirror = NSMenuItem(title: "Show on \(device)", action: #selector(togglePhone), keyEquivalent: "")
+            mirror.state = phone.isEnabled ? .on : .off
+            iphone.append(mirror)
+            iphone.append(NSMenuItem(title: "Send Test to iPhone", action: #selector(testPhone), keyEquivalent: ""))
+            iphone.append(NSMenuItem(title: "Pair Again from Clipboard", action: #selector(pairPhone), keyEquivalent: ""))
+        } else {
+            iphone.append(NSMenuItem(title: "Pair iPhone from Clipboard", action: #selector(pairPhone), keyEquivalent: ""))
+        }
+
+        for item in [pin, announce, .separator()] + iphone + [.separator(), quit] {
             item.target = self
             menu.addItem(item)
         }
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    @objc private func togglePhone() {
+        phone.isEnabled.toggle()
+    }
+
+    @objc private func testPhone() {
+        phone.sendTest()
+    }
+
+    @objc private func pairPhone() {
+        Task {
+            let message = await phone.pairFromClipboard()
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Clawd Island on iPhone"
+            alert.informativeText = message
+            alert.runModal()
+        }
     }
 
     @objc private func togglePinned() {

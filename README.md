@@ -19,6 +19,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 - **Opens itself** for a few seconds when there is news: a new step, a permission request, a finished turn.
 - **Hover** it for the current activity, the full step list and your other live sessions. **Click** to keep it open. **Right-click** for the menu (including Quit).
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
+- **Follows you to your iPhone**, if you set that up: a Live Activity in the phone's Dynamic Island and on its Lock Screen, pushed from your Mac. See [On your iPhone](#on-your-iphone-optional).
 
 ## Requirements
 
@@ -57,17 +58,49 @@ A copy ships inside the app, so this works without the repository too:
 
 It removes the login item, the app, the hooks and `~/.claude/clawd-island`.
 
+## On your iPhone (optional)
+
+![Clawd in the iPhone's Dynamic Island, expanded, and on the Lock Screen](docs/iphone.png)
+
+Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wherever you are, as long as the Mac is awake and online.
+
+- He appears once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
+- "Needs you" and "Done" light up the phone with a sound.
+- He leaves two minutes after the turn finishes.
+- A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
+
+### What you need
+
+- A paid [Apple Developer Program](https://developer.apple.com/programs/) membership. Apple only allows push notifications, which is how the Mac reaches the phone, for paid teams.
+- An iPhone on iOS 18 or later, Xcode, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+### Set up
+
+1. **Push key.** At developer.apple.com → Certificates, IDs & Profiles → Keys, create a key with "Apple Push Notifications service (APNs)" ticked. Put the downloaded `AuthKey_XXXXXXXXXX.p8` in `~/.claude/clawd-island/`. It never leaves your Mac; keep it private.
+2. **Signing.** Copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and fill in your Team ID and a bundle identifier of your own.
+3. **Build.** Run `./ios/setup.sh`, open `ios/ClawdIsland.xcodeproj`, and run the ClawdIsland scheme on your iPhone (trust the Mac and turn on Developer Mode when asked).
+4. **Broadcast.** Back on developer.apple.com → Identifiers → your app → Push Notifications, tick **Broadcast Capability** and save.
+5. **Pair.** In the iPhone app tap **Copy pairing code**. On the Mac, right-click Clawd and choose **Pair iPhone from Clipboard**. Universal Clipboard carries the code across if both devices use the same Apple ID; otherwise send it to the Mac any way you like and copy it there.
+
+Clawd appears on the phone for a few seconds to confirm. After that, the island's right-click menu has **Send Test to iPhone** and a **Show on iPhone** switch.
+
+### How the iPhone part works
+
+There is no server. The Mac app talks to Apple Push Notification service itself, signing each request with your push key. It starts the Live Activity with a push-to-start notification and keeps it current over one broadcast channel, so nothing has to travel back from the phone. The pairing code is the only thing the phone hands over: its push-to-start token, plus which app and push environment it belongs to.
+
+Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
+
 ## How it works
 
 **Progress comes from Claude Code hooks.** Eight hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PreCompact`, `SessionEnd`) run `clawd-hook`, a small C program that forwards the event's JSON to the app over a Unix socket at `~/.claude/clawd-island/island.sock`. It prints nothing and always exits 0, so it cannot change what Claude does; it takes about 2 ms, and returns at once if the island isn't running. Step counts are read from the plan and todo tool calls Claude makes.
 
-**Nothing leaves your Mac.** There is no network code, and the app needs no permissions — no Accessibility, no Screen Recording.
+**Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, the session's project name, current step and tool-call label go to Apple's push service on their way to your phone.
 
 **Sharing the island.** macOS draws its own Live Activities in a pill that grows out from the camera, and offers no API for how wide that pill currently is. But the window server will say which window would take a click at any point (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`), and the system's island takes clicks exactly where its pill is. Clawd Island probes along the band four times a second to find the pill's real edges, and sits one window level below it so the system's content always draws on top.
 
 **Animation is free.** Clawd's poses are discrete Core Animation keyframes played by the window server, so the app idles at roughly 0% CPU and about 18 MB while he marches.
 
-The source is about 1,600 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook).
+The Mac app is about 2,200 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook). The iPhone app is in [`ios/`](ios).
 
 ## Tuning
 
@@ -89,6 +122,7 @@ Untested — reports and fixes welcome.
 
 - Only Claude Code sessions show up. Chats in the Claude app or on claude.ai do not send hook events.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
+- On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.
 - This is an overlay window, not a real Live Activity: the macOS 27.2 SDK does not offer ActivityKit to Mac apps.
 
 ## Not affiliated with Anthropic
