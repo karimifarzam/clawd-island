@@ -99,9 +99,17 @@ final class EventServer: @unchecked Sendable {
                 if n <= 0 { break }
                 data.append(buffer, count: n)
             }
+            // The forwarder may put one line in front of the event: "#env {…}", saying where
+            // the session runs (which the event itself doesn't).
+            var environment: Any?
+            if data.starts(with: Data("#env ".utf8)), let newline = data.firstIndex(of: 0x0A) {
+                environment = try? JSONSerialization.jsonObject(with: data[data.index(data.startIndex, offsetBy: 5)..<newline])
+                data = data[data.index(after: newline)...]
+            }
             guard !data.isEmpty,
                   var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             object["tool_response"] = nil  // can be huge, and the island never shows it
+            if let environment { object["_env"] = environment }
             deliver?(EventBox(object: object))
         }
     }

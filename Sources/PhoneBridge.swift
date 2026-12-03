@@ -54,14 +54,14 @@ struct PhoneState: Equatable {
 
 /// Mirrors the island onto a paired iPhone as a Live Activity.
 ///
-/// One activity follows the session the island is showing. It starts once a turn has been
+/// One activity follows the session the island would show without taking turns. It starts once a turn has been
 /// running for a little while (quick back-and-forth never reaches the phone) or the moment
 /// Claude needs you, is kept up to date over a broadcast channel, and ends a couple of
 /// minutes after the turn finishes. Nothing comes back from the phone: if you swipe the
 /// activity away, the next one appears with the next long turn.
 @MainActor
 final class PhoneBridge {
-    private let model: IslandModel
+    private let store: SessionStore
     private var pairing: PhonePairing?
     private var client: APNsClient?
     private var watching: AnyCancellable?
@@ -87,14 +87,14 @@ final class PhoneBridge {
     private static var file: String { Paths.dir + "/iphone.json" }
     private static var log: String { Paths.dir + "/iphone.log" }
 
-    init(model: IslandModel) {
-        self.model = model
+    init(store: SessionStore) {
+        self.store = store
         if let data = FileManager.default.contents(atPath: Self.file),
            let saved = try? JSONDecoder().decode(PhonePairing.self, from: data) {
             pairing = saved
             connect()
         }
-        watching = model.objectWillChange.sink { [weak self] _ in
+        watching = store.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.evaluate() }
         }
     }
@@ -210,7 +210,7 @@ final class PhoneBridge {
 
     private func evaluate() {
         guard client != nil, let pairing, pairing.enabled, pairing.channel != nil else { return }
-        let session = model.primary
+        let session = store.steady
 
         if let s = session, s.isActive {
             endWork?.cancel()
@@ -251,7 +251,7 @@ final class PhoneBridge {
     }
 
     private func startIfStillBusy() {
-        guard !live, let s = model.primary, s.isActive else { return }
+        guard !live, let s = store.steady, s.isActive else { return }
         start(PhoneState(s))
     }
 
@@ -267,7 +267,7 @@ final class PhoneBridge {
                 // The phone subscribes to the channel a moment after it starts; send the
                 // current picture again once it has, in case an early update slipped past.
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
-                if live, let s = model.primary, s.phase != .idle { send(PhoneState(s), priority: 5, alert: nil) }
+                if live, let s = store.steady, s.phase != .idle { send(PhoneState(s), priority: 5, alert: nil) }
             } catch {
                 record("start failed: \(error)")
                 live = false
@@ -306,7 +306,7 @@ final class PhoneBridge {
     }
 
     private func flushRoutine() {
-        guard live, let s = model.primary, s.isActive else { return }
+        guard live, let s = store.steady, s.isActive else { return }
         let state = PhoneState(s)
         if state != sent { send(state, priority: 5, alert: nil) }
     }

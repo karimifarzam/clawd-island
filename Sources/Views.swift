@@ -4,7 +4,7 @@ import SwiftUI
 struct IslandRootView: View {
     @ObservedObject var model: IslandModel
 
-    static let canvas = CGSize(width: 760, height: 460)
+    static let canvas = CGSize(width: 940, height: 460)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,49 +28,55 @@ struct PillView: View {
         let metrics = model.metrics
         let mode = model.mode
         let compact = mode == .compact
+        let inMenuBar = metrics.style == .menuBar
         let session = model.primary
-        // Opened, the panel starts a little higher so the system island's outline sits inside it.
-        let lift = min(4, metrics.topInset)
-        let layout: BandRow.Layout = !compact ? .open : (model.placement == .beside ? .beside : .inside)
-        let gap = model.reservedWidth
-        let width: CGFloat = switch layout {
-        case .beside: BandRow.bubbleWidth
-        case .inside: BandRow.wings + gap
-        case .open: max(Self.panelWidth, gap + 240)
-        }
+        // Opened around the camera, the panel starts a little higher so the system island's outline sits inside it.
+        let lift = inMenuBar ? 0 : min(4, metrics.topInset)
+        let layout: BandRow.Layout = compact
+            ? (inMenuBar || model.placement == .beside ? .beside : .inside)
+            : (inMenuBar ? .openTrailing : .open)
 
         VStack(spacing: 0) {
-            BandRow(session: session, mood: model.mood, layout: layout, gap: gap)
+            BandRow(session: session, mood: model.mood, layout: layout, gap: model.reservedWidth,
+                    scale: metrics.scale, showsCount: !inMenuBar,
+                    banner: compact ? model.banner : nil, bannerWidth: model.bannerWidth)
                 .frame(height: metrics.pillHeight)
                 .padding(.top, compact ? 0 : lift)
+                .opacity(model.blinking ? 0.1 : 1)
+                .animation(.easeInOut(duration: 0.16), value: model.blinking)
             if !compact {
-                ExpandedContent(primary: session, others: model.others, full: mode == .full)
+                ExpandedContent(store: model.store, primary: session, full: mode == .full)
                     .transition(.opacity)
             }
         }
-        .frame(width: width)
+        .frame(width: model.pillWidth)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: compact ? metrics.pillHeight / 2 : 28, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: compact ? metrics.pillHeight / 2 : (inMenuBar ? 20 : 28), style: .continuous))
         .shadow(color: .black.opacity(compact ? 0 : 0.35), radius: compact ? 0 : 16, y: compact ? 0 : 8)
         .contentShape(Rectangle())
-        .onTapGesture { model.pinned.toggle() }
+        .onTapGesture {
+            // A click goes to the session itself; with nothing running it just keeps the panel open.
+            if let session { model.store.open(session) } else { model.pinned.toggle() }
+        }
         .offset(x: model.pillOffsetX, y: compact ? 0 : -lift)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: mode)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.system)
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.banner)
     }
-
-    static let panelWidth: CGFloat = 440
 }
 
-/// The strip level with the camera: Clawd on one side, a status glyph on the other.
+/// The strip level with the camera (or, on other displays, the menu bar): Clawd on one side,
+/// a status glyph on the other.
 struct BandRow: View {
     enum Layout: Equatable {
         /// Inside the island: the two sit either side of the camera, as its wings.
         case inside
-        /// The system is using the island: the two share a bubble just beside it.
+        /// One small bubble: beside the island while the system is using it, or in a menu bar.
         case beside
         /// Opened into the panel: they part around whatever the system is showing.
         case open
+        /// Opened from a menu bar: they stay at the right-hand end, where the bubble was.
+        case openTrailing
     }
 
     let session: Session?
@@ -78,42 +84,71 @@ struct BandRow: View {
     let layout: Layout
     /// Width kept clear in the middle for the system's island (unused beside it).
     let gap: CGFloat
+    var scale: CGFloat = 1
+    var showsCount = true
+    /// A session name to scroll through between Clawd and the status glyph.
+    var banner: String?
+    var bannerWidth: CGFloat = 150
 
-    static let bubbleWidth: CGFloat = 12 + 32 + 8 + 40 + 8
+    static func glyphWidth(scale: CGFloat, counts: Bool) -> CGFloat { (counts ? 40 : 20) * scale }
+    static func bubbleWidth(scale: CGFloat, counts: Bool) -> CGFloat {
+        ((12 + 32 + 8 + 8) * scale).rounded() + glyphWidth(scale: scale, counts: counts)
+    }
+    /// The two wings either side of the camera, without the gap between them.
     static let wings: CGFloat = (12 + 32 + 8) * 2
 
     var body: some View {
-        let open = layout == .open
-        HStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if open {
-                    Text(session?.project ?? "Clawd")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .lineLimit(1)
-                        .transition(.opacity)
-                    Spacer(minLength: 6)
-                }
-                ClawdView(mood: mood)
-                    .frame(width: 32, height: 24)
-            }
-            .padding(.leading, open ? 20 : 12)
-            .padding(.trailing, 8)
-            .frame(maxWidth: open ? .infinity : nil, alignment: .trailing)
+        let open = layout == .open || layout == .openTrailing
+        let name = Text(session?.name ?? "Clawd")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.55))
+            .lineLimit(1)
+        let sprite = ClawdView(mood: mood).frame(width: 32 * scale, height: 24 * scale)
+        let glyph = TrailingIndicator(session: session, scale: scale, showsCount: showsCount)
 
-            Color.clear.frame(width: layout == .beside ? 0 : gap)
-
+        if layout == .openTrailing {
             HStack(spacing: 0) {
-                TrailingIndicator(session: session)
-                if open {
-                    Spacer(minLength: 6)
-                    ElapsedLabel(session: session)
+                name
+                Spacer(minLength: 8)
+                ElapsedLabel(session: session)
+                sprite.padding(.leading, 12)
+                glyph.padding(.leading, 8 * scale)
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 8 * scale)
+        } else {
+            HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    if open {
+                        name.transition(.opacity)
+                        Spacer(minLength: 6)
+                    }
+                    sprite
+                }
+                .padding(.leading, open ? 20 : 12 * scale)
+                .padding(.trailing, 8 * scale)
+                .frame(maxWidth: open ? .infinity : nil, alignment: .trailing)
+
+                Color.clear.frame(width: layout == .beside ? 0 : gap)
+
+                if let banner, !open {
+                    MarqueeText(text: banner, size: scale < 1 ? 11 : 12.5)
+                        .frame(width: bannerWidth, height: 18)
+                        .padding(layout == .inside ? .leading : .trailing, 8)
                         .transition(.opacity)
                 }
+
+                HStack(spacing: 0) {
+                    glyph
+                    if open {
+                        Spacer(minLength: 6)
+                        ElapsedLabel(session: session).transition(.opacity)
+                    }
+                }
+                .padding(.leading, layout == .beside ? 0 : 8)
+                .padding(.trailing, open ? 20 : (layout == .inside ? 4 : 8 * scale))
+                .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
             }
-            .padding(.leading, layout == .beside ? 0 : 8)
-            .padding(.trailing, open ? 20 : (layout == .inside ? 4 : 8))
-            .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
         }
     }
 }
@@ -122,55 +157,60 @@ struct BandRow: View {
 
 struct TrailingIndicator: View {
     let session: Session?
+    var scale: CGFloat = 1
+    var showsCount = true
 
     var body: some View {
         Group {
             if let s = session {
                 switch s.phase {
                 case .waiting:
-                    AttentionBadge()
+                    AttentionBadge(scale: scale)
                 case .done:
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 17 * scale, weight: .semibold))
                         .foregroundStyle(Palette.green)
                 case .thinking, .working:
                     if let progress = s.progress {
-                        ProgressRing(progress: progress, label: "\(s.stepNumber)/\(s.total)")
+                        ProgressRing(progress: progress, label: showsCount ? "\(s.stepNumber)/\(s.total)" : nil, scale: scale)
                     } else {
-                        PixelDots()
+                        PixelDots(scale: scale)
                     }
                 case .idle:
-                    SleepZs()
+                    SleepZs(scale: scale)
                 }
             } else {
-                SleepZs()
+                SleepZs(scale: scale)
             }
         }
-        .frame(width: 40, height: 24, alignment: .leading)
+        .frame(width: BandRow.glyphWidth(scale: scale, counts: showsCount), height: 24 * scale, alignment: .leading)
     }
 }
 
 struct ProgressRing: View {
     let progress: Double
-    let label: String
+    let label: String?
+    var scale: CGFloat = 1
 
     var body: some View {
         HStack(spacing: 4) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.18), lineWidth: 3)
+                Circle().stroke(Color.white.opacity(0.18), lineWidth: 3 * scale)
                 Circle()
                     .trim(from: 0, to: max(0.03, progress))
-                    .stroke(Palette.clawd, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .stroke(Palette.clawd, style: StrokeStyle(lineWidth: 3 * scale, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.easeInOut(duration: 0.5), value: progress)
             }
-            .frame(width: 15, height: 15)
-            Text(label)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+            .frame(width: 15 * scale, height: 15 * scale)
+            if let label {
+                Text(label)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
         }
     }
 }
@@ -198,8 +238,8 @@ struct ElapsedLabel: View {
 // MARK: - Expanded content
 
 struct ExpandedContent: View {
+    @ObservedObject var store: SessionStore
     let primary: Session?
-    let others: [Session]
     let full: Bool
 
     var body: some View {
@@ -224,11 +264,10 @@ struct ExpandedContent: View {
                                     tint: s.phase == .done ? Palette.green : Palette.clawd)
                     if full { StepList(steps: s.steps) }
                 }
-                if full && !others.isEmpty {
+                let sessions = store.ordered
+                if full && sessions.count > 1 {
                     Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(others) { SessionRow(session: $0) }
-                    }
+                    SessionList(store: store, sessions: Array(sessions.prefix(5)), showing: s.id)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
@@ -334,21 +373,44 @@ struct StepList: View {
     }
 }
 
-/// One line for each other live session.
+/// Every live session, when there is more than one. Clicking a row follows only that session;
+/// clicking it again goes back to showing them all in turn.
+struct SessionList: View {
+    @ObservedObject var store: SessionStore
+    let sessions: [Session]
+    let showing: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(store.followed == nil ? "Showing each session in turn. Click one to follow only it." : "Following one session. Click it again to show them all.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.45))
+                .padding(.bottom, 2)
+            ForEach(sessions) { session in
+                SessionRow(session: session, isShowing: session.id == showing, isFollowed: store.followed == session.id)
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.follow(session.id) }
+            }
+        }
+    }
+}
+
 struct SessionRow: View {
     let session: Session
+    let isShowing: Bool
+    let isFollowed: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(session.project)
+            Text(session.name)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.white.opacity(isShowing ? 1 : 0.75))
                 .lineLimit(1)
                 .layoutPriority(1)
             Text(session.headline)
                 .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.white.opacity(0.5))
                 .lineLimit(1)
             Spacer(minLength: 4)
             if session.total > 0 {
@@ -357,7 +419,12 @@ struct SessionRow: View {
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.55))
             }
+            Image(systemName: isFollowed ? "pin.fill" : "pin")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isFollowed ? Palette.clawd : .white.opacity(0.3))
+                .accessibilityLabel(isFollowed ? "Following only this session" : "Follow only this session")
         }
+        .padding(.vertical, 4)
     }
 
     private var color: Color {

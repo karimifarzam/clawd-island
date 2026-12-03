@@ -1,67 +1,77 @@
 import AppKit
 import SwiftUI
 
-/// Where the Dynamic Island's camera cutout sits, in screen points.
+/// Where Clawd sits on one display, in screen points.
 struct IslandMetrics: Equatable {
+    enum Style: Equatable {
+        /// Around the camera of a display that has a Dynamic Island.
+        case island
+        /// In the menu bar of a display that has none — where macOS puts its own Live Activities.
+        case menuBar
+    }
+
+    var style: Style = .island
     var screenFrame: CGRect = .zero
+    /// The camera's centre, or the centre of Clawd's slot in a menu bar.
     var centerX: CGFloat = 0
     var cutoutWidth: CGFloat = 0
     var topInset: CGFloat = 6
     var pillHeight: CGFloat = 34
+    /// Menu-bar pills are smaller than the island; everything in them is drawn at this scale.
+    var scale: CGFloat = 1
     var hasIsland = false
 
-    /// Reads the island's position from the display that has one. macOS reports the strip
-    /// beside the camera as two "auxiliary" areas; the gap between them is the island at rest.
+    /// For a display with a Dynamic Island. macOS reports the strip beside the camera as two
+    /// "auxiliary" areas; the gap between them is the island at rest.
     ///
     /// The system's own Live Activity pill measures 40pt tall inside a 47.5pt band and ends
     /// flush with the band's bottom; Clawd's pill uses the same proportions so the two line up.
     /// `defaults write local.clawd.island topInset 8` (or `pillHeight`) nudges the fit.
-    static func current() -> (screen: NSScreen, metrics: IslandMetrics)? {
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return nil }
+    static func island(on screen: NSScreen) -> IslandMetrics {
         let defaults = UserDefaults.standard
         func override(_ key: String) -> CGFloat? {
             defaults.object(forKey: key) == nil ? nil : CGFloat(defaults.double(forKey: key))
         }
-
-        var m = IslandMetrics()
-        if let screen = screens.first(where: { $0.safeAreaInsets.top > 0 }) {
-            let band = screen.safeAreaInsets.top
-            var left = screen.frame.midX, right = screen.frame.midX
-            if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea, r.minX > l.maxX {
-                left = l.maxX
-                right = r.minX
-            }
-            m.screenFrame = screen.frame
-            m.centerX = (left + right) / 2
-            m.cutoutWidth = right - left
-            m.pillHeight = override("pillHeight") ?? max(28, (band * 0.842 * 2).rounded() / 2)
-            m.topInset = override("topInset") ?? max(0, band - m.pillHeight)
-            m.hasIsland = true
-            return (screen, m)
+        let band = screen.safeAreaInsets.top
+        var left = screen.frame.midX, right = screen.frame.midX
+        if let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea, r.minX > l.maxX {
+            left = l.maxX
+            right = r.minX
         }
-
-        // No island on any connected display (lid closed): hang a small pill from the top edge.
-        let screen = NSScreen.main ?? screens[0]
+        var m = IslandMetrics()
         m.screenFrame = screen.frame
-        m.centerX = screen.frame.midX
-        m.cutoutWidth = 0
-        m.topInset = override("topInset") ?? 2
-        m.pillHeight = override("pillHeight") ?? 30
-        return (screen, m)
+        m.centerX = (left + right) / 2
+        m.cutoutWidth = right - left
+        m.pillHeight = override("pillHeight") ?? max(28, (band * 0.842 * 2).rounded() / 2)
+        m.topInset = override("topInset") ?? max(0, band - m.pillHeight)
+        m.hasIsland = true
+        return m
+    }
+
+    /// For a display without an island: a small pill in its menu bar, centred `slotFromRight`
+    /// points in from the right edge. Nil while that display's menu bar is hidden.
+    static func menuBar(on screen: NSScreen, slotFromRight: CGFloat) -> IslandMetrics? {
+        let bar = screen.frame.maxY - screen.visibleFrame.maxY
+        guard bar >= 20 else { return nil }
+        var m = IslandMetrics()
+        m.style = .menuBar
+        m.screenFrame = screen.frame
+        m.centerX = (screen.frame.maxX - slotFromRight).rounded()
+        m.pillHeight = min(24, bar - 4)
+        m.topInset = ((bar - m.pillHeight) / 2).rounded()
+        m.scale = 0.75
+        return m
     }
 }
 
 final class IslandPanel: NSPanel {
-    init() {
+    init(level: NSWindow.Level) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
         isFloatingPanel = true
-        // Above the menu bar, but one level below the system's own island so its
-        // Live Activities always draw on top of ours. (Set after isFloatingPanel, which resets it.)
-        level = .statusBar
+        self.level = level  // set after isFloatingPanel, which resets it
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isMovable = false
         hidesOnDeactivate = false
@@ -89,21 +99,26 @@ final class IslandHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
+// MARK: - One display's island
+
 @MainActor
 final class IslandPanelController: NSObject {
-    private let model: IslandModel
+    let model: IslandModel
+    private let store: SessionStore
     private let phone: PhoneBridge
-    private let panel = IslandPanel()
-    private var monitors: [Any] = []
+    private let panel: IslandPanel
     private var hoverIn: DispatchWorkItem?
     private var hoverOut: DispatchWorkItem?
-    private var timer: Timer?
     /// Window numbers already checked: is this one the system's island?
     private var islandWindows: [Int: Bool] = [:]
 
-    init(model: IslandModel, phone: PhoneBridge) {
-        self.model = model
+    init(store: SessionStore, phone: PhoneBridge, tag: String, style: IslandMetrics.Style) {
+        self.store = store
         self.phone = phone
+        model = IslandModel(store: store, tag: tag)
+        // Around the camera: above the menu bar but one level below the system's own island,
+        // so its Live Activities always draw on top of ours. In a menu bar: above the bar's items.
+        panel = IslandPanel(level: style == .island ? .statusBar : NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
         super.init()
 
         let host = IslandHostingView(rootView: IslandRootView(model: model))
@@ -113,57 +128,36 @@ final class IslandPanelController: NSObject {
         panel.contentView = host
     }
 
-    func show() {
-        reposition()
-        panel.orderFrontRegardless()
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(screensChanged),
-            name: NSApplication.didChangeScreenParametersNotification, object: nil)
-
-        // Mouse-moved events go to whichever app is active, so watch them globally.
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
-            self?.model.pointerEvents += 1
-            self?.trackPointer()
-        }) {
-            monitors.append(global)
+    /// Moves the island to where `metrics` says, or hides it when there is nowhere to show it.
+    func apply(_ metrics: IslandMetrics?) {
+        guard let metrics else {
+            if panel.isVisible { panel.orderOut(nil) }
+            return
         }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.trackPointer()
-            return event
-        }) {
-            monitors.append(local)
+        if metrics != model.metrics {
+            model.metrics = metrics
+            model.system = SystemIsland(left: metrics.cutoutWidth / 2, right: metrics.cutoutWidth / 2)
+            let canvas = IslandRootView.canvas
+            panel.setFrame(
+                NSRect(x: (metrics.centerX - canvas.width / 2).rounded(),
+                       y: metrics.screenFrame.maxY - canvas.height,
+                       width: canvas.width, height: canvas.height),
+                display: true)
+            measureSystemIsland()
         }
-        // Four times a second: see what the system's island is up to, and re-check the
-        // pointer in case an event was missed while the pill changed size.
-        let timer = Timer(timeInterval: 0.25, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-        timer.tolerance = 0.05
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
-    @objc private func screensChanged() {
-        reposition()
-    }
-
-    @objc private func tick() {
+    func tick() {
         watchSystemIsland()
         trackPointer()
     }
 
-    private func reposition() {
-        guard let (_, metrics) = IslandMetrics.current() else { return }
-        model.metrics = metrics
-        model.system = SystemIsland(left: metrics.cutoutWidth / 2, right: metrics.cutoutWidth / 2)
-        measureSystemIsland()
-        let canvas = IslandRootView.canvas
-        panel.setFrame(
-            NSRect(x: (metrics.centerX - canvas.width / 2).rounded(),
-                   y: metrics.screenFrame.maxY - canvas.height,
-                   width: canvas.width, height: canvas.height),
-            display: true)
-        panel.orderFrontRegardless()
+    func close() {
+        hoverIn?.cancel()
+        hoverOut?.cancel()
+        panel.orderOut(nil)
+        panel.close()
     }
 
     /// The pill's rectangle on screen, stretched up to the top edge so a flick to the top lands on it.
@@ -176,8 +170,8 @@ final class IslandPanelController: NSObject {
                       height: size.height + m.topInset).insetBy(dx: -4, dy: -4)
     }
 
-    private func trackPointer(at point: CGPoint = NSEvent.mouseLocation) {
-        guard model.pillSize.width > 0 else { return }
+    func trackPointer(at point: CGPoint = NSEvent.mouseLocation) {
+        guard model.pillSize.width > 0, panel.isVisible else { return }
         let inside = pillRect.contains(point)
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
 
@@ -239,7 +233,7 @@ final class IslandPanelController: NSObject {
     /// the island is at rest; a full scan only when an edge has moved.
     private func watchSystemIsland() {
         let m = model.metrics
-        guard m.hasIsland, Date() > model.systemHeldUntil else { return }
+        guard m.hasIsland, panel.isVisible, Date() > model.systemHeldUntil else { return }
         let rest = m.cutoutWidth / 2
         let seen = model.system
         var moved = false
@@ -291,30 +285,52 @@ final class IslandPanelController: NSObject {
     private func showMenu(for event: NSEvent) {
         guard let view = panel.contentView else { return }
         let menu = NSMenu()
+        func item(_ title: String, _ action: Selector, on: Bool = false, object: Any? = nil) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            item.representedObject = object
+            return item
+        }
 
-        let pin = NSMenuItem(title: "Keep Open", action: #selector(togglePinned), keyEquivalent: "")
-        pin.state = model.pinned ? .on : .off
-        let announce = NSMenuItem(title: "Open for Updates", action: #selector(toggleAnnounce), keyEquivalent: "")
-        announce.state = model.announce ? .on : .off
-        let quit = NSMenuItem(title: "Quit Clawd Island", action: #selector(quit), keyEquivalent: "")
+        menu.addItem(item("Keep Open", #selector(togglePinned), on: model.pinned))
+        menu.addItem(item("Open for Updates", #selector(toggleAnnounce), on: store.announce))
+
+        // Which sessions to show, once there is a choice.
+        let sessions = store.ordered
+        if sessions.count > 1 || store.followed != nil {
+            menu.addItem(.separator())
+            menu.addItem(item("Show Every Session in Turn", #selector(follow(_:)), on: store.followed == nil))
+            for session in sessions.prefix(8) {
+                menu.addItem(item("Only “\(session.name)”", #selector(follow(_:)), on: store.followed == session.id, object: session.id))
+            }
+        }
 
         // iPhone: mirror the island onto a paired phone as a Live Activity.
-        var iphone: [NSMenuItem] = []
+        menu.addItem(.separator())
         if let device = phone.pairedDevice {
-            let mirror = NSMenuItem(title: "Show on \(device)", action: #selector(togglePhone), keyEquivalent: "")
-            mirror.state = phone.isEnabled ? .on : .off
-            iphone.append(mirror)
-            iphone.append(NSMenuItem(title: "Send Test to iPhone", action: #selector(testPhone), keyEquivalent: ""))
-            iphone.append(NSMenuItem(title: "Pair Again from Clipboard", action: #selector(pairPhone), keyEquivalent: ""))
+            menu.addItem(item("Show on \(device)", #selector(togglePhone), on: phone.isEnabled))
+            menu.addItem(item("Send Test to iPhone", #selector(testPhone)))
+            menu.addItem(item("Pair Again from Clipboard", #selector(pairPhone)))
         } else {
-            iphone.append(NSMenuItem(title: "Pair iPhone from Clipboard", action: #selector(pairPhone), keyEquivalent: ""))
+            menu.addItem(item("Pair iPhone from Clipboard", #selector(pairPhone)))
         }
 
-        for item in [pin, announce, .separator()] + iphone + [.separator(), quit] {
-            item.target = self
-            menu.addItem(item)
-        }
+        menu.addItem(.separator())
+        menu.addItem(item("Quit Clawd Island", #selector(quit)))
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    @objc private func togglePinned() {
+        model.pinned.toggle()
+    }
+
+    @objc private func toggleAnnounce() {
+        store.announce.toggle()
+    }
+
+    @objc private func follow(_ sender: NSMenuItem) {
+        store.followed = sender.representedObject as? String
     }
 
     @objc private func togglePhone() {
@@ -336,15 +352,145 @@ final class IslandPanelController: NSObject {
         }
     }
 
-    @objc private func togglePinned() {
-        model.pinned.toggle()
-    }
-
-    @objc private func toggleAnnounce() {
-        model.announce.toggle()
-    }
-
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+}
+
+// MARK: - Every display
+
+/// Gives each display its own island: around the camera where there is a Dynamic Island, and
+/// in the menu bar everywhere else — which is where macOS shows its own Live Activities on a
+/// display without one.
+///
+/// For the menu bar, Clawd owns a real (empty) menu bar item. macOS keeps it clear of the
+/// other icons and of its own activity pill, on every display, and reports where it put it;
+/// the island for each island-less display is then drawn over that slot. The item itself
+/// stays blank, so the MacBook's own menu bar gains nothing but a little space.
+@MainActor
+final class Displays: NSObject {
+    private let store: SessionStore
+    private let phone: PhoneBridge
+    private var controllers: [CGDirectDisplayID: IslandPanelController] = [:]
+    private var slot: NSStatusItem?
+    /// How far in from a display's right edge the slot's centre sits. The same on every display.
+    private var slotFromRight: CGFloat?
+    private var monitors: [Any] = []
+    private var timer: Timer?
+
+    init(store: SessionStore, phone: PhoneBridge) {
+        self.store = store
+        self.phone = phone
+        super.init()
+        store.displayControl = { [weak self] name, event in
+            self?.controllers.values.forEach { $0.model.control(name, event) }
+        }
+    }
+
+    func start() {
+        rebuild()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        // Mouse-moved events go to whichever app is active, so watch them globally.
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            self?.controllers.values.forEach {
+                $0.model.pointerEvents += 1
+                $0.trackPointer()
+            }
+        }) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            self?.controllers.values.forEach { $0.trackPointer() }
+            return event
+        }) {
+            monitors.append(local)
+        }
+        // Four times a second: see what the system's island is up to, follow the menu bar
+        // slot if it has moved, and re-check the pointer in case an event was missed.
+        let timer = Timer(timeInterval: 0.25, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        timer.tolerance = 0.05
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    @objc private func screensChanged() {
+        rebuild()
+    }
+
+    @objc private func tick() {
+        layout()
+        controllers.values.forEach { $0.tick() }
+    }
+
+    private static func id(of screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    private static func hasIsland(_ screen: NSScreen) -> Bool {
+        screen.safeAreaInsets.top > 0
+    }
+
+    /// One controller per connected display; ones for displays that have gone are closed.
+    private func rebuild() {
+        let screens = NSScreen.screens
+        let present = Set(screens.compactMap(Self.id(of:)))
+        for (id, controller) in controllers where !present.contains(id) {
+            controller.close()
+            controllers[id] = nil
+        }
+        var bars = 0
+        for screen in screens.sorted(by: { $0.frame.minX < $1.frame.minX }) {
+            guard let id = Self.id(of: screen) else { continue }
+            let island = Self.hasIsland(screen)
+            let tag = island ? "island" : "bar\(bars)"
+            if !island { bars += 1 }
+            if controllers[id]?.model.tag != tag {
+                controllers[id]?.close()
+                controllers[id] = IslandPanelController(store: store, phone: phone, tag: tag, style: island ? .island : .menuBar)
+            }
+        }
+        layout()
+    }
+
+    private func layout() {
+        let screens = NSScreen.screens
+        updateSlot(needed: screens.contains { !Self.hasIsland($0) })
+        for screen in screens {
+            guard let id = Self.id(of: screen), let controller = controllers[id] else { continue }
+            if Self.hasIsland(screen) {
+                controller.apply(.island(on: screen))
+            } else {
+                controller.apply(slotFromRight.flatMap { IslandMetrics.menuBar(on: screen, slotFromRight: $0) })
+            }
+        }
+    }
+
+    /// Adds or removes the blank menu bar item, and reads where macOS has put it.
+    private func updateSlot(needed: Bool) {
+        if needed, slot == nil {
+            let item = NSStatusBar.system.statusItem(withLength: BandRow.bubbleWidth(scale: 0.75, counts: false))
+            item.autosaveName = "ClawdIslandSlot"
+            item.button?.title = ""
+            item.button?.target = self
+            item.button?.action = #selector(slotClicked)
+            item.button?.setAccessibilityLabel("Clawd Island")
+            slot = item
+        } else if !needed, let item = slot {
+            NSStatusBar.system.removeStatusItem(item)
+            slot = nil
+            slotFromRight = nil
+        }
+        if let window = slot?.button?.window, let screen = window.screen, window.frame.width > 1 {
+            slotFromRight = screen.frame.maxX - window.frame.midX
+        }
+    }
+
+    /// A click that reached the menu bar item itself rather than the pill drawn over it.
+    @objc private func slotClicked() {
+        if let session = store.primary { store.open(session) }
     }
 }

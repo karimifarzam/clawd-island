@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - Session state
@@ -22,6 +23,14 @@ struct PlanStep: Identifiable, Equatable {
 struct Session: Identifiable, Equatable {
     let id: String
     var cwd = ""
+    /// The session's own title, read from its transcript once Claude has named it.
+    var title = ""
+    var transcript = ""
+    /// Where the session runs, as reported by the hook: the desktop app's id for it
+    /// ("local_…"), how Claude Code was started, and the terminal it is in, if any.
+    var hostSession = ""
+    var entrypoint = ""
+    var terminal = ""
     var phase: Phase = .idle
     var phaseSince = Date()
     var activity = ""
@@ -45,6 +54,9 @@ struct Session: Identifiable, Equatable {
         let name = (cwd as NSString).lastPathComponent
         return name.isEmpty ? "Claude" : name
     }
+
+    /// What to call this session: its title once it has one, otherwise its folder.
+    var name: String { title.isEmpty ? project : title }
 
     var total: Int { steps.count }
     var completed: Int { steps.filter { $0.status == .completed }.count }
@@ -102,72 +114,43 @@ struct Session: Identifiable, Equatable {
     }
 }
 
-// MARK: - Island model
+// MARK: - The sessions
 
-/// How far the system's own island currently reaches to each side of the camera, in points.
-/// At rest that is half the cutout; with a Live Activity showing it is wider.
-struct SystemIsland: Equatable {
-    var left: CGFloat = 0
-    var right: CGFloat = 0
-}
-
+/// Every Claude session this Mac is running, kept up to date from hook events. There is one
+/// store; each display's island (`IslandModel`) shows it in its own way.
 @MainActor
-final class IslandModel: ObservableObject {
-    enum Mode: Equatable { case compact, peek, full }
-
+final class SessionStore: ObservableObject {
     @Published private(set) var sessions: [String: Session] = [:]
-    @Published var hovering = false
-    @Published var pinned = false
-    @Published private(set) var peeking = false
-    @Published var metrics = IslandMetrics()
-    @Published var system = SystemIsland()
+    /// Follow only this session. Nil shows them all, taking turns.
+    @Published var followed: String?
     @Published var announce: Bool = UserDefaults.standard.object(forKey: "announce") as? Bool ?? true {
         didSet { UserDefaults.standard.set(announce, forKey: "announce") }
     }
 
-    /// Laid-out size of the pill, reported by the view; used for hover hit-testing.
-    var pillSize: CGSize = .zero
-    /// Pointer events seen by the global monitor (diagnostics only).
-    var pointerEvents = 0
-    /// Lets a test pretend the system's island is a given width for a while.
-    var systemHeldUntil = Date.distantPast
-    /// Control messages for the iPhone bridge (`_Phone…`) are passed on to it.
-    var phoneControl: ((String, [String: Any]) -> Void)?
-    /// Lets a test place a pretend pointer, in screen coordinates.
-    var simulatePointer: ((CGPoint) -> Void)?
+    /// "Open for a moment": sent with how long, when the session on show has news.
+    let announcements = PassthroughSubject<TimeInterval, Never>()
+    /// Sent when the island turns to another running session, so it can introduce it by name.
+    let switches = PassthroughSubject<Session, Never>()
 
-    private var peekWork: DispatchWorkItem?
+    /// Control messages meant for the iPhone bridge (`_Phone…`) and for the islands themselves.
+    var phoneControl: ((String, [String: Any]) -> Void)?
+    var displayControl: ((String, [String: Any]) -> Void)?
+
+    /// With several sessions running, the one whose turn it is to be shown.
+    private var focusID: String?
+    private var titleChecked: [String: Date] = [:]
+    /// A session that just finished gets the island for a moment, whoever's turn it was.
+    private var spotlight: (id: String, until: Date)?
+
+    /// How long each running session is shown before the island turns to the next.
+    static let rotation: TimeInterval = 8
+    /// How long Clawd jumps for joy when a turn finishes.
+    static let celebration: TimeInterval = 4
 
     init() {
         scheduleHousekeeping()
+        scheduleRotation()
     }
-
-    var mode: Mode {
-        if hovering || pinned { return .full }
-        return peeking ? .peek : .compact
-    }
-
-    enum Placement: Equatable { case inside, beside }
-
-    /// Clawd lives inside the island while the system isn't using it, and steps out to a
-    /// bubble on its left for as long as a system Live Activity is showing there.
-    var placement: Placement {
-        guard metrics.hasIsland else { return .inside }
-        return max(system.left, system.right) > metrics.cutoutWidth / 2 + 3 ? .beside : .inside
-    }
-
-    /// Width kept clear around the camera for the system's island (kept symmetric so the pill stays centred).
-    var reservedWidth: CGFloat {
-        metrics.hasIsland ? min(2 * max(system.left, system.right), 300) : 0
-    }
-
-    /// Where the pill's centre sits relative to the camera.
-    var pillOffsetX: CGFloat {
-        guard mode == .compact, placement == .beside else { return 0 }
-        return -(system.left + Self.bubbleGap + BandRow.bubbleWidth / 2)
-    }
-
-    static let bubbleGap: CGFloat = 6
 
     /// Live sessions, most deserving of attention first.
     var ordered: [Session] {
@@ -178,8 +161,28 @@ final class IslandModel: ObservableObject {
             }
     }
 
-    var primary: Session? { ordered.first }
-    var others: [Session] { Array(ordered.dropFirst().prefix(3)) }
+    /// Sessions mid-turn, in a steady order so taking turns is predictable.
+    private var running: [Session] {
+        sessions.values.filter(\.isBusy).sorted {
+            ($0.turnStart ?? .distantPast, $0.id) < ($1.turnStart ?? .distantPast, $1.id)
+        }
+    }
+
+    /// The session the island shows right now.
+    var primary: Session? {
+        if let id = followed, let s = sessions[id], s.phase != .idle { return s }
+        let all = ordered
+        if let first = all.first, first.phase == .waiting { return first }  // someone needs you: that wins
+        if let spotlight, Date() < spotlight.until, let s = sessions[spotlight.id], s.phase != .idle { return s }
+        if let id = focusID, let s = sessions[id], s.isBusy { return s }
+        return all.first
+    }
+
+    /// The session to mirror to the phone: the same choice, but without taking turns.
+    var steady: Session? {
+        if let id = followed, let s = sessions[id], s.phase != .idle { return s }
+        return ordered.first
+    }
 
     var mood: Mood {
         guard let s = primary else { return .sleeping }
@@ -191,9 +194,6 @@ final class IslandModel: ObservableObject {
         case .idle: return .sleeping
         }
     }
-
-    /// How long Clawd jumps for joy when a turn finishes.
-    static let celebration: TimeInterval = 4
 
     // MARK: Events
 
@@ -207,12 +207,20 @@ final class IslandModel: ObservableObject {
 
         if name == "SessionEnd" {
             sessions[sid] = nil
+            if followed == sid { followed = nil }
+            refocus()
             return
         }
 
         let old = sessions[sid]
         var s = old ?? Session(id: sid)
         if let cwd = e["cwd"] as? String, !cwd.isEmpty { s.cwd = cwd }
+        if let path = e["transcript_path"] as? String, !path.isEmpty { s.transcript = path }
+        if let env = e["_env"] as? [String: Any] {
+            if let host = env["host"] as? String, !host.isEmpty { s.hostSession = host }
+            if let entry = env["entry"] as? String, !entry.isEmpty { s.entrypoint = entry }
+            if let term = env["term"] as? String, !term.isEmpty { s.terminal = term }
+        }
         s.updatedAt = Date()
         s.seq += 1
 
@@ -292,7 +300,10 @@ final class IslandModel: ObservableObject {
         }
 
         sessions[sid] = s
+        refocus()
         announceIfNeeded(old: old, new: s)
+        // Claude names a session during its first turn, so look again when turns start and end.
+        if s.title.isEmpty || name == "UserPromptSubmit" || name == "Stop" { refreshTitle(of: sid) }
     }
 
     private func beginTurn(_ s: inout Session) {
@@ -403,29 +414,119 @@ final class IslandModel: ObservableObject {
         }
     }
 
-    // MARK: Announcements (the island briefly opens itself for news)
+    // MARK: Titles
 
-    private func announceIfNeeded(old: Session?, new: Session) {
-        guard announce, primary?.id == new.id else { return }
-        let oldPhase = old?.phase ?? .idle
-        if new.phase != oldPhase {
-            switch new.phase {
-            case .waiting: peek(for: 8)
-            case .done: peek(for: 5)
-            default: break
+    /// Claude Code writes a session's title into its transcript. The newest one is near the
+    /// end, so only the tail is read, off the main thread.
+    private func refreshTitle(of id: String) {
+        guard let path = sessions[id]?.transcript, !path.isEmpty else { return }
+        if let last = titleChecked[id], Date().timeIntervalSince(last) < 4 { return }
+        titleChecked[id] = Date()
+        DispatchQueue.global(qos: .utility).async {
+            guard let handle = FileHandle(forReadingAtPath: path) else { return }
+            defer { try? handle.close() }
+            let size = (try? handle.seekToEnd()) ?? 0
+            try? handle.seek(toOffset: size > 400_000 ? size - 400_000 : 0)
+            guard let data = try? handle.readToEnd() else { return }
+            let text = String(decoding: data, as: UTF8.self)
+            guard let marker = text.range(of: "\"customTitle\":", options: .backwards),
+                  let open = text[marker.upperBound...].firstIndex(of: "\"") else { return }
+            // Take the JSON string that follows, honouring escapes, and let the JSON parser unescape it.
+            var end = text.index(after: open)
+            var escaped = false
+            while end < text.endIndex {
+                let c = text[end]
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { break }
+                end = text.index(after: end)
             }
-        } else if new.isActive, new.total > 0,
-                  new.currentIndex != old?.currentIndex || new.total != old?.total {
-            peek(for: 3.5)
+            guard end < text.endIndex,
+                  let title = try? JSONSerialization.jsonObject(with: Data(text[open...end].utf8), options: [.fragmentsAllowed]) as? String else { return }
+            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !clean.isEmpty, var s = self.sessions[id], s.title != clean else { return }
+                s.title = clean
+                self.sessions[id] = s
+            }
         }
     }
 
-    func peek(for seconds: TimeInterval) {
-        peekWork?.cancel()
-        peeking = true
-        let work = DispatchWorkItem { [weak self] in self?.peeking = false }
-        peekWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    // MARK: Taking turns
+
+    /// Keeps the turn-taking pointer on a session that is still running.
+    private func refocus() {
+        if let id = focusID, sessions[id]?.isBusy == true { return }
+        focusID = running.first?.id
+    }
+
+    private func scheduleRotation() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rotation) { [weak self] in
+            self?.rotate()
+            self?.scheduleRotation()
+        }
+    }
+
+    /// With two or more sessions mid-turn and nobody followed, move on to the next one.
+    private func rotate() {
+        let list = running
+        guard followed == nil, list.count >= 2, !sessions.values.contains(where: { $0.phase == .waiting }) else { return }
+        let index = list.firstIndex { $0.id == focusID } ?? -1
+        let next = list[(index + 1) % list.count]
+        guard next.id != focusID else { return }
+        focusID = next.id
+        objectWillChange.send()
+        switches.send(next)
+    }
+
+    /// Shows `id` straight away (from the panel's session list).
+    func follow(_ id: String?) {
+        followed = followed == id ? nil : id
+    }
+
+    // MARK: Opening a session
+
+    private static let terminals = [
+        "Apple_Terminal": "com.apple.Terminal", "iTerm.app": "com.googlecode.iterm2",
+        "vscode": "com.microsoft.VSCode", "ghostty": "com.mitchellh.ghostty",
+        "WarpTerminal": "dev.warp.Warp-Stable", "WezTerm": "com.github.wez.wezterm",
+    ]
+
+    /// Brings up the session itself: in the Claude desktop app if it runs there, otherwise the
+    /// terminal it was started from.
+    func open(_ session: Session) {
+        let workspace = NSWorkspace.shared
+        if session.hostSession.hasPrefix("local_"),
+           session.hostSession.dropFirst(6).allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
+           let url = URL(string: "claude://code/continue?session=\(session.hostSession)") {
+            workspace.open(url)
+            return
+        }
+        let bundle = Self.terminals[session.terminal] ?? "com.anthropic.claudefordesktop"
+        if let app = workspace.urlForApplication(withBundleIdentifier: bundle) {
+            workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    // MARK: Announcements (the island briefly opens itself for news)
+
+    private func announceIfNeeded(old: Session?, new: Session) {
+        guard announce, followed == nil || followed == new.id else { return }
+        let oldPhase = old?.phase ?? .idle
+        if new.phase != oldPhase {
+            switch new.phase {
+            case .waiting:
+                announcements.send(8)
+            case .done:
+                // A finished turn gets the island for a moment even if another session had it.
+                spotlight = (new.id, Date().addingTimeInterval(5))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.1) { [weak self] in self?.objectWillChange.send() }
+                announcements.send(5)
+            default:
+                break
+            }
+        } else if new.isActive, new.total > 0, primary?.id == new.id,
+                  new.currentIndex != old?.currentIndex || new.total != old?.total {
+            announcements.send(3.5)
+        }
     }
 
     // MARK: Housekeeping
@@ -455,18 +556,167 @@ final class IslandModel: ObservableObject {
             }
             if next != s { sessions[id] = next }
         }
+        refocus()
     }
 
     // MARK: Control messages (testing and scripting, sent over the same socket)
 
     private func handleControl(_ name: String, _ e: [String: Any]) {
         switch name {
+        case "_Clear":
+            sessions = [:]
+            followed = nil
+            focusID = nil
+        case "_Follow":
+            followed = e["session"] as? String
+        case "_Open":
+            if let s = primary { open(s) }
+        case "_Quit":
+            NSApp.terminate(nil)
+        default:
+            if name.hasPrefix("_Phone") { phoneControl?(name, e) } else { displayControl?(name, e) }
+        }
+    }
+}
+
+// MARK: - One display's island
+
+/// How far the system's own island currently reaches to each side of the camera, in points.
+/// At rest that is half the cutout; with a Live Activity showing it is wider.
+struct SystemIsland: Equatable {
+    var left: CGFloat = 0
+    var right: CGFloat = 0
+}
+
+/// The state of the island on one display: where it sits, whether it is open, and what it is
+/// announcing. What it shows comes from the shared `SessionStore`.
+@MainActor
+final class IslandModel: ObservableObject {
+    enum Mode: Equatable { case compact, peek, full }
+    enum Placement: Equatable { case inside, beside }
+
+    let store: SessionStore
+    /// "island", or "bar0", "bar1"… for displays that show Clawd in the menu bar.
+    let tag: String
+
+    @Published var hovering = false
+    @Published var pinned = false
+    @Published private(set) var peeking = false
+    @Published var metrics = IslandMetrics()
+    @Published var system = SystemIsland()
+    /// The name of the session the island has just turned to, while it is being introduced.
+    @Published private(set) var banner: String?
+    @Published private(set) var blinking = false
+
+    /// Laid-out size of the pill, reported by the view; used for hover hit-testing.
+    var pillSize: CGSize = .zero
+    /// Pointer events seen by the global monitor (diagnostics only).
+    var pointerEvents = 0
+    /// Lets a test pretend the system's island is a given width for a while.
+    var systemHeldUntil = Date.distantPast
+    /// Lets a test place a pretend pointer, in screen coordinates.
+    var simulatePointer: ((CGPoint) -> Void)?
+
+    private var peekWork: DispatchWorkItem?
+    private var bannerWork: DispatchWorkItem?
+    private var subscriptions: Set<AnyCancellable> = []
+
+    init(store: SessionStore, tag: String) {
+        self.store = store
+        self.tag = tag
+        store.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
+        store.announcements.sink { [weak self] seconds in self?.peek(for: seconds) }.store(in: &subscriptions)
+        store.switches.sink { [weak self] session in self?.introduce(session) }.store(in: &subscriptions)
+    }
+
+    var primary: Session? { store.primary }
+    var mood: Mood { store.mood }
+
+    var mode: Mode {
+        if hovering || pinned { return .full }
+        return peeking ? .peek : .compact
+    }
+
+    /// Clawd lives inside the island while the system isn't using it, and steps out to a
+    /// bubble on its left for as long as a system Live Activity is showing there.
+    var placement: Placement {
+        guard metrics.hasIsland else { return .inside }
+        return max(system.left, system.right) > metrics.cutoutWidth / 2 + 3 ? .beside : .inside
+    }
+
+    /// Width kept clear around the camera for the system's island (kept symmetric so the pill stays centred).
+    var reservedWidth: CGFloat {
+        metrics.hasIsland ? min(2 * max(system.left, system.right), 300) : 0
+    }
+
+    // MARK: Geometry shared by the view and the hit-testing
+
+    static let bubbleGap: CGFloat = 6
+    static let panelWidth: CGFloat = 440
+
+    private var inMenuBar: Bool { metrics.style == .menuBar }
+
+    /// Width of the two-glyph bubble (Clawd and a status glyph) on this display.
+    var bubbleWidth: CGFloat { BandRow.bubbleWidth(scale: metrics.scale, counts: !inMenuBar) }
+
+    /// Width of the name that scrolls through when the island turns to another session.
+    var bannerWidth: CGFloat { inMenuBar ? 120 : 150 }
+
+    var pillWidth: CGFloat {
+        guard mode == .compact else {
+            return inMenuBar ? Self.panelWidth : max(Self.panelWidth, reservedWidth + 240)
+        }
+        let extra = banner == nil ? 0 : bannerWidth + 8
+        if inMenuBar || placement == .beside { return bubbleWidth + extra }
+        return BandRow.wings + reservedWidth + extra
+    }
+
+    /// Where the pill's centre sits relative to the island's centre (or, in a menu bar, its slot).
+    var pillOffsetX: CGFloat {
+        if inMenuBar {
+            return -(pillWidth - bubbleWidth) / 2  // grows leftwards, keeping its right edge in the slot
+        }
+        guard mode == .compact else { return 0 }
+        if placement == .beside { return -(system.left + Self.bubbleGap + pillWidth / 2) }
+        return (pillWidth - BandRow.wings - reservedWidth) / 2  // any extra goes to the right of the camera
+    }
+
+    // MARK: Opening by itself
+
+    func peek(for seconds: TimeInterval) {
+        peekWork?.cancel()
+        peeking = true
+        let work = DispatchWorkItem { [weak self] in self?.peeking = false }
+        peekWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Scrolls the new session's name through the island, then blinks over to its progress.
+    private func introduce(_ session: Session) {
+        guard mode == .compact else { return }
+        bannerWork?.cancel()
+        banner = session.name
+        let reading = min(5.5, max(2.6, Double(session.name.count) * 0.12))
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.banner = nil
+            self.blinking = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in self?.blinking = false }
+        }
+        bannerWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + reading, execute: work)
+    }
+
+    // MARK: Control messages addressed to islands
+
+    func control(_ name: String, _ e: [String: Any]) {
+        // Without a "display" these go to the island itself; with one, to the display named.
+        guard (e["display"] as? String ?? "island") == tag || e["display"] as? String == "all" else { return }
+        switch name {
         case "_Pin":
             pinned = e["value"] as? Bool ?? !pinned
         case "_Peek":
             peek(for: e["seconds"] as? Double ?? 3)
-        case "_Clear":
-            sessions = [:]
         case "_System":
             if let left = e["left"] as? Double, let right = e["right"] as? Double {
                 systemHeldUntil = Date().addingTimeInterval(e["seconds"] as? Double ?? 5)
@@ -476,17 +726,18 @@ final class IslandModel: ObservableObject {
             if let x = e["x"] as? Double, let y = e["y"] as? Double { simulatePointer?(CGPoint(x: x, y: y)) }
         case "_Stats":
             let stats: [String: Any] = [
-                "pointerEvents": pointerEvents, "hovering": hovering, "pinned": pinned,
-                "sessions": sessions.count, "pill": [pillSize.width, pillSize.height],
-                "mode": "\(mode)", "centerX": metrics.centerX, "top": metrics.screenFrame.maxY - metrics.topInset,
-                "placement": "\(placement)", "system": [system.left, system.right], "offsetX": pillOffsetX,
+                "display": tag, "style": "\(metrics.style)", "pointerEvents": pointerEvents,
+                "hovering": hovering, "pinned": pinned, "sessions": store.sessions.count,
+                "pill": [pillSize.width, pillSize.height], "mode": "\(mode)", "centerX": metrics.centerX,
+                "top": metrics.screenFrame.maxY - metrics.topInset, "placement": "\(placement)",
+                "system": [system.left, system.right], "offsetX": pillOffsetX,
+                "showing": primary?.name ?? "", "followed": store.followed ?? "", "banner": banner ?? "",
             ]
             if let path = e["path"] as? String, let data = try? JSONSerialization.data(withJSONObject: stats) {
                 try? data.write(to: URL(fileURLWithPath: path))
             }
-        case "_Quit":
-            NSApp.terminate(nil)
         default:
-            if name.hasPrefix("_Phone") { phoneControl?(name, e) }
+            break
         }
-    }}
+    }
+}
