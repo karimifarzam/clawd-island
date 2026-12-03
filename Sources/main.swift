@@ -8,9 +8,10 @@ enum Paths {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let model = IslandModel()
-    private var controller: IslandPanelController?
+    private let store = SessionStore()
+    private var displays: Displays?
     private var server: EventServer?
+    private var phone: PhoneBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(atPath: Paths.dir, withIntermediateDirectories: true)
@@ -23,15 +24,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installHookBinary()
 
         let server = EventServer(path: Paths.socket)
-        server.onEvent = { [weak model] box in
-            DispatchQueue.main.async { model?.handle(box.object) }
+        server.onEvent = { [weak store] box in
+            DispatchQueue.main.async { store?.handle(box.object) }
         }
         do { try server.start() } catch { NSLog("Clawd Island: could not open socket: \(error)") }
         self.server = server
 
-        let controller = IslandPanelController(model: model)
-        controller.show()
-        self.controller = controller
+        let phone = PhoneBridge(store: store)
+        self.phone = phone
+        store.phoneControl = { [weak phone] name, event in phone?.control(name, event) }
+
+        let displays = Displays(store: store, phone: phone)
+        displays.start()
+        self.displays = displays
     }
 
     func applicationWillTerminate(_ notification: Notification) {

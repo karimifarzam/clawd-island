@@ -21,6 +21,11 @@ enum Mood: Equatable {
 /// server — so an island that animates all day costs this process no CPU. (Driving the
 /// same frames from SwiftUI re-rendered the whole island on every tick.)
 class GlyphView: NSView {
+    /// Menu-bar islands are smaller than the one around the camera; glyphs draw at this scale.
+    var scale: CGFloat = 1 {
+        didSet { if scale != oldValue { refresh() } }
+    }
+
     private var builtSize: CGSize = .zero
 
     override init(frame: NSRect) {
@@ -207,8 +212,9 @@ final class ClawdSprite: GlyphView {
 
 /// Three square dots taking turns — a spinner in Clawd's own pixel language.
 struct PixelDots: NSViewRepresentable {
+    var scale: CGFloat = 1
     func makeNSView(context: Context) -> PixelDotsGlyph { PixelDotsGlyph() }
-    func updateNSView(_ view: PixelDotsGlyph, context: Context) {}
+    func updateNSView(_ view: PixelDotsGlyph, context: Context) { view.scale = scale }
 }
 
 final class PixelDotsGlyph: GlyphView {
@@ -222,7 +228,8 @@ final class PixelDotsGlyph: GlyphView {
                 root.addSublayer(dot)
             }
             dot.removeAllAnimations()
-            dot.frame = CGRect(x: CGFloat(i) * 7, y: (bounds.height - 4) / 2, width: 4, height: 4)
+            let side = (4 * scale).rounded()
+            dot.frame = CGRect(x: CGFloat(i) * (side + (3 * scale).rounded()), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
             var pattern = [CGFloat](repeating: 0.3, count: 4)
             pattern[i] = 1
             dot.add(Self.steps("opacity", pattern, every: 0.25), forKey: "opacity")
@@ -232,8 +239,9 @@ final class PixelDotsGlyph: GlyphView {
 
 /// A blinking amber "!" for when Claude is waiting on you.
 struct AttentionBadge: NSViewRepresentable {
+    var scale: CGFloat = 1
     func makeNSView(context: Context) -> AttentionGlyph { AttentionGlyph() }
-    func updateNSView(_ view: AttentionGlyph, context: Context) {}
+    func updateNSView(_ view: AttentionGlyph, context: Context) { view.scale = scale }
 }
 
 final class AttentionGlyph: GlyphView {
@@ -241,7 +249,7 @@ final class AttentionGlyph: GlyphView {
 
     override func rebuild() {
         guard let root = layer else { return }
-        let side: CGFloat = 20
+        let side: CGFloat = 20 * scale
         if symbol.superlayer == nil {
             let config = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [.black, Palette.amberNS]))
@@ -259,8 +267,9 @@ final class AttentionGlyph: GlyphView {
 
 /// Zs drifting up while Clawd naps.
 struct SleepZs: NSViewRepresentable {
+    var scale: CGFloat = 1
     func makeNSView(context: Context) -> SleepGlyph { SleepGlyph() }
-    func updateNSView(_ view: SleepGlyph, context: Context) {}
+    func updateNSView(_ view: SleepGlyph, context: Context) { view.scale = scale }
 }
 
 final class SleepGlyph: GlyphView {
@@ -270,11 +279,11 @@ final class SleepGlyph: GlyphView {
         guard let root = layer else { return }
         var x: CGFloat = 0
         for (i, letter) in letters.enumerated() {
-            let size = CGFloat(8 + i * 2)
+            let size = CGFloat(8 + i * 2) * scale
+            let base = NSFont.systemFont(ofSize: size, weight: .bold)
+            letter.font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+            letter.fontSize = size
             if letter.superlayer == nil {
-                let base = NSFont.systemFont(ofSize: size, weight: .bold)
-                letter.font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
-                letter.fontSize = size
                 letter.string = "z"
                 letter.foregroundColor = NSColor(white: 1, alpha: 0.5).cgColor
                 letter.alignmentMode = .left
@@ -282,7 +291,7 @@ final class SleepGlyph: GlyphView {
             }
             letter.contentsScale = window?.backingScaleFactor ?? 2
             letter.removeAllAnimations()
-            letter.frame = CGRect(x: x, y: (bounds.height - 16) / 2 + CGFloat(i) * 2, width: size, height: size + 4)
+            letter.frame = CGRect(x: x, y: (bounds.height - 16 * scale) / 2 + CGFloat(i) * 2 * scale, width: size, height: size + 4)
             x += size * 0.62 + 1
             // Appear one after another, then all vanish and start over.
             var pattern = [CGFloat](repeating: 0, count: 4)
@@ -290,5 +299,61 @@ final class SleepGlyph: GlyphView {
             letter.opacity = 0
             letter.add(Self.steps("opacity", pattern, every: 0.7), forKey: "opacity")
         }
+    }
+}
+
+/// A session's name, scrolling through if it is too long to fit — shown for a moment when
+/// the island turns from one running session to another.
+struct MarqueeText: NSViewRepresentable {
+    var text: String
+    var size: CGFloat = 12.5
+
+    func makeNSView(context: Context) -> MarqueeGlyph { MarqueeGlyph() }
+
+    func updateNSView(_ view: MarqueeGlyph, context: Context) {
+        view.fontSize = size
+        view.text = text
+    }
+}
+
+final class MarqueeGlyph: GlyphView {
+    var text = "" {
+        didSet { if text != oldValue { refresh() } }
+    }
+    var fontSize: CGFloat = 12.5
+
+    private let label = CATextLayer()
+
+    override func rebuild() {
+        guard let root = layer else { return }
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        if label.superlayer == nil {
+            label.foregroundColor = NSColor(white: 1, alpha: 0.92).cgColor
+            label.alignmentMode = .left
+            root.addSublayer(label)
+            root.masksToBounds = true
+        }
+        label.removeAllAnimations()
+        label.font = font
+        label.fontSize = fontSize
+        label.string = text
+        label.contentsScale = window?.backingScaleFactor ?? 2
+
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width) + 2
+        let height = ceil(font.ascender - font.descender) + 2
+        let overflow = width - bounds.width
+        label.anchorPoint = .zero
+        label.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        // Short names sit in the middle; long ones start at the left and scroll through once.
+        label.position = CGPoint(x: overflow > 0 ? 0 : (bounds.width - width) / 2, y: ((bounds.height - height) / 2).rounded())
+        guard overflow > 0 else { return }
+
+        let scroll = CAKeyframeAnimation(keyPath: "position.x")
+        scroll.values = [0, 0, -overflow, -overflow]
+        scroll.keyTimes = [0, 0.22, 0.86, 1]
+        scroll.duration = max(2.4, Double(overflow) / 55 + 1.4)
+        scroll.fillMode = .forwards
+        scroll.isRemovedOnCompletion = false
+        label.add(scroll, forKey: "scroll")
     }
 }

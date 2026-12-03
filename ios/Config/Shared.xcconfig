@@ -1,0 +1,7 @@
+// Defaults. Put your own team and bundle identifier in Local.xcconfig (not committed);
+// see Local.xcconfig.example.
+CLAWD_BUNDLE_ID = com.example.clawdisland
+// "development" for builds installed from Xcode; "production" for TestFlight or the App Store.
+CLAWD_APNS_ENVIRONMENT = development
+
+#include? "Local.xcconfig"
