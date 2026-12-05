@@ -57,7 +57,7 @@ struct ContentView: View {
             Text("Clawd Island")
                 .font(.system(size: 40, weight: .semibold))
                 .tracking(-0.8)
-            Text("Live Claude Code progress from your Mac, in this iPhone’s Dynamic Island.")
+            Text("Live progress from Claude Code, Codex and Antigravity on your Mac, in this iPhone’s Dynamic Island.")
                 .font(.system(size: 18))
                 .foregroundStyle(Palette.graphite)
                 .fixedSize(horizontal: false, vertical: true)
@@ -106,7 +106,7 @@ struct ContentView: View {
             }
 
             step(2, "On your Mac, right-click Clawd and choose Pair iPhone from Clipboard.")
-            step(3, "That’s it. Clawd appears here whenever Claude has been working for a little while, or needs you.")
+            step(3, "That’s it. Clawd appears here whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own.")
         }
     }
 
@@ -114,7 +114,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("See it first")
                 .font(.system(size: 22, weight: .semibold))
-            Text("Plays a 25-second pretend session. Start it, then swipe up to the Home Screen to watch the island.")
+            Text("Plays a 25-second pretend session. Start it, then swipe up to the Home Screen to watch the island. Each play shows the next agent’s figure: \(pairing.previewAgent.name) is up next.")
                 .font(.system(size: 16))
                 .foregroundStyle(Palette.graphite)
                 .fixedSize(horizontal: false, vertical: true)

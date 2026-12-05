@@ -83,7 +83,8 @@ It removes the login item, the app, the hooks (from Claude Code, Codex and Antig
 Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wherever you are, as long as the Mac is awake and online.
 
 - He appears once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
-- "Needs you" and "Done" light up the phone with a sound.
+- "Needs you" and "Done" light up the phone with a sound, and say whose session it is ("Codex needs you", "Antigravity is done").
+- Codex and Antigravity sessions show figures of their own: Gemini's sparkle for Antigravity, and for Codex a small terminal, because your pet's picture can't travel in a push.
 - He leaves two minutes after the turn finishes.
 - **Tap** him to go to the session. A cloud session opens on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. A session on your Mac can't be opened from the phone, so the tap opens Claude Code on claude.ai instead, where the session is listed if Remote Control is on for it. (A tap can only open the Clawd Island app, which passes the link straight on.)
 - A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
@@ -106,6 +107,8 @@ Clawd appears on the phone for a few seconds to confirm. After that, the island'
 ### How the iPhone part works
 
 There is no server. The Mac app talks to Apple Push Notification service itself, signing each request with your push key. It starts the Live Activity with a push-to-start notification and keeps it current over one broadcast channel, so nothing has to travel back from the phone. The pairing code is the only thing the phone hands over: its push-to-start token, plus which app and push environment it belongs to.
+
+Apple's push service turns updates away when they come every second or two, as an agent's tool calls do. So "needs you" and "done" go out at once, a new step within a few seconds, and anything else at most every 12 seconds, each carrying whatever is true by the time it leaves. An update that is turned away all the same is sent again a little later. `~/.claude/clawd-island/iphone.log` records what was started, which alerts went out, and anything Apple refused.
 
 Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
@@ -187,7 +190,7 @@ defaults write local.clawd.island pillHeight 40
 - Antigravity has no hook for "waiting for your permission", so the island can't show that it needs you then; it shows the tool it's about to run. It does show when Antigravity asks you a question.
 - Codex's hooks only run once you've trusted them in Codex (`/hooks`).
 - A Codex pet kept in your ChatGPT account can be shown only after the Codex app has shown it on this Mac, which is when its artwork is downloaded. The island never downloads anything itself.
-- On iPhone, Codex and Antigravity sessions show with Clawd, and a tap opens the Clawd Island app.
+- On iPhone, a Codex session shows a small terminal rather than your pet, and a tap on a Codex or Antigravity session only opens the Clawd Island app.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
 - On iPhone, a tap opens only cloud sessions themselves. For a session on your Mac it opens Claude Code on claude.ai, and the session is there only if Remote Control is on for it.

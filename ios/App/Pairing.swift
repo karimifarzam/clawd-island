@@ -18,6 +18,9 @@ final class Pairing: ObservableObject {
     /// Why the preview couldn't start, in iOS's words.
     @Published private(set) var previewProblem: String?
 
+    /// Whose figure the next preview shows. They take turns: Claude, Codex, Antigravity.
+    @Published private(set) var previewAgent = ClawdActivityAttributes.ContentState.Agent.claude
+
     private var preview: Activity<ClawdActivityAttributes>?
     private static let previewName = "Preview"
 
@@ -76,15 +79,22 @@ final class Pairing: ObservableObject {
     // MARK: Preview
 
     /// Runs a short pretend session in the island, driven from the app itself, so you can
-    /// see how Clawd looks without the Mac. Leave the app (swipe up) to watch the island.
+    /// see how Clawd (or, on the next plays, Codex's and Antigravity's figures) looks without
+    /// the Mac. Leave the app (swipe up) to watch the island.
     func runPreview() {
         guard !previewing, activitiesEnabled else { return }
         previewing = true
         previewProblem = nil
         let start = Date().timeIntervalSince1970
+        let agent = previewAgent
+        switch agent {
+        case .claude: previewAgent = .codex
+        case .codex: previewAgent = .antigravity
+        case .antigravity: previewAgent = .claude
+        }
         func state(_ phase: String, _ headline: String, _ detail: String, done: Int, beat: Int, took: Double = 0) -> ClawdActivityAttributes.ContentState {
             .init(phase: phase, headline: headline, detail: detail, project: "my-app",
-                  stepsDone: done, stepsTotal: 3, startedAt: start, finishedAfter: took, beat: beat)
+                  stepsDone: done, stepsTotal: 3, startedAt: start, finishedAfter: took, beat: beat, agent: agent.rawValue)
         }
         let script: [(seconds: Double, state: ClawdActivityAttributes.ContentState)] = [
             (4, state("working", "Reproduce the failing test", "Running the test suite", done: 0, beat: 1)),
