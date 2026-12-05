@@ -84,9 +84,30 @@ final class EventServer: @unchecked Sendable {
         }
     }
 
+    /// `defaults write local.clawd.island eventLog ~/clawd-events.log` (then restart the app)
+    /// records every event as it arrives, "#env" line and all, so what an agent really sends
+    /// can be compared with what the island makes of it. Off unless set; the file is yours alone.
+    private let eventLog = UserDefaults.standard.string(forKey: "eventLog").flatMap {
+        $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath
+    }
+
+    private func record(_ data: Data) {
+        guard let eventLog else { return }
+        var entry = Data("#at \(String(format: "%.3f", Date().timeIntervalSince1970))\n".utf8)
+        entry.append(data.prefix(256 << 10))
+        if entry.last != 0x0A { entry.append(0x0A) }
+        if let handle = FileHandle(forWritingAtPath: eventLog) {
+            handle.seekToEndOfFile()
+            handle.write(entry)
+            try? handle.close()
+        } else {
+            FileManager.default.createFile(atPath: eventLog, contents: entry, attributes: [.posixPermissions: 0o600])
+        }
+    }
+
     private func serve(_ client: Int32) {
         let deliver = onEvent
-        readQueue.async {
+        readQueue.async { [self] in
             defer { close(client) }
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
             var timeout = timeval(tv_sec: 3, tv_usec: 0)
@@ -99,6 +120,7 @@ final class EventServer: @unchecked Sendable {
                 if n <= 0 { break }
                 data.append(buffer, count: n)
             }
+            record(data)
             // The forwarder may put one line in front of the event: "#env {…}", saying where
             // the session runs (which the event itself doesn't).
             var environment: Any?
@@ -109,6 +131,7 @@ final class EventServer: @unchecked Sendable {
             guard !data.isEmpty,
                   var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             object["tool_response"] = nil  // can be huge, and the island never shows it
+            object["result"] = nil         // the same, from Antigravity
             if let environment { object["_env"] = environment }
             deliver?(EventBox(object: object))
         }

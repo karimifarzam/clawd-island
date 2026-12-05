@@ -172,7 +172,8 @@ final class IslandPanelController: NSObject {
 
     func trackPointer(at point: CGPoint = NSEvent.mouseLocation) {
         guard model.pillSize.width > 0, panel.isVisible else { return }
-        let inside = pillRect.contains(point)
+        // Out of sight, the island lets every click through to whatever is underneath.
+        let inside = model.isPresent && pillRect.contains(point)
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
 
         if inside {
@@ -458,7 +459,7 @@ final class Displays: NSObject {
 
     private func layout() {
         let screens = NSScreen.screens
-        updateSlot(needed: screens.contains { !Self.hasIsland($0) })
+        updateSlot(needed: screens.contains { !Self.hasIsland($0) }, visible: store.figure != nil || IslandModel.alwaysShow)
         for screen in screens {
             guard let id = Self.id(of: screen), let controller = controllers[id] else { continue }
             if Self.hasIsland(screen) {
@@ -469,8 +470,9 @@ final class Displays: NSObject {
         }
     }
 
-    /// Adds or removes the blank menu bar item, and reads where macOS has put it.
-    private func updateSlot(needed: Bool) {
+    /// Adds or removes the blank menu bar item, and reads where macOS has put it. While no
+    /// session is open the item is hidden, so the menu bar doesn't keep an empty gap.
+    private func updateSlot(needed: Bool, visible: Bool) {
         if needed, slot == nil {
             let item = NSStatusBar.system.statusItem(withLength: BandRow.bubbleWidth(scale: 0.75, counts: false))
             item.autosaveName = "ClawdIslandSlot"
@@ -484,7 +486,8 @@ final class Displays: NSObject {
             slot = nil
             slotFromRight = nil
         }
-        if let window = slot?.button?.window, let screen = window.screen, window.frame.width > 1 {
+        if let item = slot, item.isVisible != visible { item.isVisible = visible }
+        if visible, let window = slot?.button?.window, let screen = window.screen, window.frame.width > 1 {
             slotFromRight = screen.frame.maxX - window.frame.midX
         }
     }

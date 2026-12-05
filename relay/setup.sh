@@ -75,27 +75,20 @@ PLIST
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
-# 4. The setup script for your cloud environment, with this relay's address and key filled in.
-python3 - "$DIR/config.json" cloud/cloud-setup.template.sh "$DIR/cloud-setup.sh" <<'PY'
-import json, sys
-config = json.load(open(sys.argv[1]))
-text = open(sys.argv[2]).read()
-for name, value in (("__URL__", config["url"]), ("__TOPIC__", config["topic"]),
-                    ("__KEY__", config["key"]), ("__HOST__", config["url"].split("://", 1)[1])):
-    text = text.replace(name, value)
-with open(sys.argv[3], "w") as f:
-    f.write(text)
-PY
+# 4. The setup scripts for your cloud environments, with this relay's address and key filled in.
+./cloud-scripts.sh
 
 cat <<DONE
 
 Relay ready at $URL, and the helper is running (log: $DIR/listener.log).
 
-To connect a cloud environment:
+To connect a Claude Code cloud environment:
   1. On this Mac, copy its setup script:   pbcopy < ~/.claude/clawd-relay/cloud-setup.sh
   2. In Claude, edit the cloud environment and paste it into Setup script.
   3. Under Network access, choose Limited and add ${URL#https://} to Allowed domains.
   4. Save, then start a new cloud session.
 
-To check the island without a cloud session:  ./send-test.sh
+Codex and Antigravity on another machine of yours have scripts of their own; see relay/README.md.
+
+To check the island without a cloud session:  ./send-test.sh   (or ./send-test.sh codex, ./send-test.sh antigravity)
 DONE

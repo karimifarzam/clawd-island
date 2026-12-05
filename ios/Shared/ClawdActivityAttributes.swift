@@ -11,11 +11,11 @@ struct ClawdActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         /// "thinking", "working", "waiting" or "done".
         var phase: String
-        /// The step in flight, or what Claude is doing right now.
+        /// The step in flight, or what the agent is doing right now.
         var headline: String
         /// A second line: the current tool call, or how the turn went.
         var detail: String
-        /// The folder Claude is working in.
+        /// The folder the agent is working in.
         var project: String
         var stepsDone: Int
         var stepsTotal: Int
@@ -29,6 +29,9 @@ struct ClawdActivityAttributes: ActivityAttributes {
         /// for a cloud session, or https://claude.ai/code for one on the Mac. Missing from
         /// older Macs' pushes; a tap then just opens this app.
         var link: String? = nil
+        /// Whose session it is: "claude", "codex" or "antigravity". Each has its own figure.
+        /// Missing from older Macs' pushes, which only knew Claude.
+        var agent: String? = nil
     }
 
     /// The Mac this activity is reporting from.
@@ -41,6 +44,21 @@ extension ClawdActivityAttributes.ContentState {
     }
 
     var kind: Phase { Phase(rawValue: phase) ?? .working }
+
+    enum Agent: String {
+        case claude, codex, antigravity
+
+        var name: String {
+            switch self {
+            case .claude: return "Claude"
+            case .codex: return "Codex"
+            case .antigravity: return "Antigravity"
+            }
+        }
+    }
+
+    /// Whose session this is. Claude's, unless the Mac says otherwise.
+    var who: Agent { agent.flatMap(Agent.init(rawValue:)) ?? .claude }
 
     /// 0…1 across the plan, counting the step in flight as half done. Nil without a plan.
     var progress: Double? {

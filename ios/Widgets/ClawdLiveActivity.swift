@@ -9,7 +9,8 @@ struct ClawdWidgetBundle: WidgetBundle {
     }
 }
 
-/// Clawd on iPhone: in the Dynamic Island while Claude works, and on the Lock Screen.
+/// Clawd on iPhone, or Codex's or Antigravity's figure: in the Dynamic Island while the agent
+/// works, and on the Lock Screen.
 struct ClawdLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClawdActivityAttributes.self) { context in
@@ -19,11 +20,11 @@ struct ClawdLiveActivity: Widget {
                 .widgetURL(context.state.tapURL)
         } dynamicIsland: { context in
             let state = context.state
-            let pose = ClawdPose.pose(for: state.kind, beat: state.beat)
+            let accent = Palette.accent(state.who)
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    ClawdSprite(pose: pose)
+                    FigureSprite(state: state)
                         .frame(width: 48, height: 36)
                         .padding(.leading, 6)
                 }
@@ -43,24 +44,24 @@ struct ClawdLiveActivity: Widget {
                     VStack(alignment: .leading, spacing: 8) {
                         Summary(state: state)
                         if let progress = state.progress {
-                            PlanBar(progress: progress, done: state.stepsDone, total: state.stepsTotal, finished: state.kind == .done)
+                            PlanBar(progress: progress, done: state.stepsDone, total: state.stepsTotal, finished: state.kind == .done, tint: accent)
                         }
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 4)
                 }
             } compactLeading: {
-                ClawdSprite(pose: pose)
+                FigureSprite(state: state)
                     .frame(width: 24, height: 18)
                     .padding(.leading, 2)
             } compactTrailing: {
                 StatusGlyph(state: state, size: 17)
                     .padding(.trailing, 2)
             } minimal: {
-                ClawdSprite(pose: pose)
+                FigureSprite(state: state)
                     .frame(width: 20, height: 15)
             }
-            .keylineTint(state.kind == .waiting ? Palette.amber : Palette.clawd)
+            .keylineTint(state.kind == .waiting ? Palette.amber : accent)
             .widgetURL(state.tapURL)
         }
     }
@@ -68,7 +69,7 @@ struct ClawdLiveActivity: Widget {
 
 // MARK: - Pieces
 
-/// Headline and second line, coloured by what Claude needs.
+/// Headline and second line, coloured by what the agent needs.
 private struct Summary: View {
     let state: ClawdActivityAttributes.ContentState
 
@@ -98,7 +99,7 @@ private struct Summary: View {
     }
 }
 
-/// A running clock while Claude works; the total once it's done.
+/// A running clock while the agent works; the total once it's done.
 private struct Elapsed: View {
     let state: ClawdActivityAttributes.ContentState
 
@@ -119,13 +120,14 @@ private struct PlanBar: View {
     let done: Int
     let total: Int
     let finished: Bool
+    var tint = Palette.clawd
 
     var body: some View {
         HStack(spacing: 10) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.16))
-                    Capsule().fill(finished ? Palette.green : Palette.clawd)
+                    Capsule().fill(finished ? Palette.green : tint)
                         .frame(width: max(6, proxy.size.width * progress))
                 }
             }
@@ -146,7 +148,7 @@ private struct LockScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
-                ClawdSprite(pose: isStale ? .asleep : ClawdPose.pose(for: state.kind, beat: state.beat))
+                FigureSprite(state: state, asleep: isStale)
                     .frame(width: 56, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -168,7 +170,8 @@ private struct LockScreenView: View {
                 }
             }
             if let progress = state.progress {
-                PlanBar(progress: progress, done: state.stepsDone, total: state.stepsTotal, finished: state.kind == .done)
+                PlanBar(progress: progress, done: state.stepsDone, total: state.stepsTotal, finished: state.kind == .done,
+                        tint: Palette.accent(state.who))
             }
         }
         .padding(16)

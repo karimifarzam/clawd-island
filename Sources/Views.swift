@@ -37,7 +37,7 @@ struct PillView: View {
             : (inMenuBar ? .openTrailing : .open)
 
         VStack(spacing: 0) {
-            BandRow(session: session, mood: model.mood, layout: layout, gap: model.reservedWidth,
+            BandRow(session: session, agent: model.figure ?? .claude, mood: model.mood, layout: layout, gap: model.reservedWidth,
                     scale: metrics.scale, showsCount: !inMenuBar,
                     banner: compact ? model.banner : nil, bannerWidth: model.bannerWidth)
                 .frame(height: metrics.pillHeight)
@@ -59,14 +59,17 @@ struct PillView: View {
             if let session { model.store.open(session) } else { model.pinned.toggle() }
         }
         .offset(x: model.pillOffsetX, y: compact ? 0 : -lift)
+        // With no session open, the island keeps out of sight.
+        .opacity(model.isPresent ? 1 : 0)
+        .animation(.easeInOut(duration: 0.3), value: model.isPresent)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: mode)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.system)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.banner)
     }
 }
 
-/// The strip level with the camera (or, on other displays, the menu bar): Clawd on one side,
-/// a status glyph on the other.
+/// The strip level with the camera (or, on other displays, the menu bar): the agent's figure
+/// (Clawd, a Codex pet, Gemini's sparkle) on one side, a status glyph on the other.
 struct BandRow: View {
     enum Layout: Equatable {
         /// Inside the island: the two sit either side of the camera, as its wings.
@@ -80,6 +83,7 @@ struct BandRow: View {
     }
 
     let session: Session?
+    let agent: Agent
     let mood: Mood
     let layout: Layout
     /// Width kept clear in the middle for the system's island (unused beside it).
@@ -99,11 +103,11 @@ struct BandRow: View {
 
     var body: some View {
         let open = layout == .open || layout == .openTrailing
-        let name = Text(session?.name ?? "Clawd")
+        let name = Text(session?.name ?? "Clawd Island")
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(.white.opacity(0.55))
             .lineLimit(1)
-        let sprite = ClawdView(mood: mood).frame(width: 32 * scale, height: 24 * scale)
+        let sprite = FigureView(agent: agent, mood: mood).frame(width: 32 * scale, height: 24 * scale)
         let glyph = TrailingIndicator(session: session, scale: scale, showsCount: showsCount)
 
         if layout == .openTrailing {
@@ -172,9 +176,10 @@ struct TrailingIndicator: View {
                         .foregroundStyle(Palette.green)
                 case .thinking, .working:
                     if let progress = s.progress {
-                        ProgressRing(progress: progress, label: showsCount ? "\(s.stepNumber)/\(s.total)" : nil, scale: scale)
+                        ProgressRing(progress: progress, label: showsCount ? "\(s.stepNumber)/\(s.total)" : nil,
+                                     scale: scale, tint: Palette.accent(s.agent))
                     } else {
-                        PixelDots(scale: scale)
+                        PixelDots(scale: scale, agent: s.agent)
                     }
                 case .idle:
                     SleepZs(scale: scale)
@@ -191,6 +196,7 @@ struct ProgressRing: View {
     let progress: Double
     let label: String?
     var scale: CGFloat = 1
+    var tint: Color = Palette.clawd
 
     var body: some View {
         HStack(spacing: 4) {
@@ -198,7 +204,7 @@ struct ProgressRing: View {
                 Circle().stroke(Color.white.opacity(0.18), lineWidth: 3 * scale)
                 Circle()
                     .trim(from: 0, to: max(0.03, progress))
-                    .stroke(Palette.clawd, style: StrokeStyle(lineWidth: 3 * scale, lineCap: .round))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 3 * scale, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.easeInOut(duration: 0.5), value: progress)
             }
@@ -261,20 +267,21 @@ struct ExpandedContent: View {
                 if let progress = s.progress {
                     PlanProgressBar(progress: s.phase == .done && s.completed == s.total ? 1 : progress,
                                     label: "\(s.completed) of \(s.total) done",
-                                    tint: s.phase == .done ? Palette.green : Palette.clawd)
-                    if full { StepList(steps: s.steps) }
+                                    tint: s.phase == .done ? Palette.green : Palette.accent(s.agent))
+                    if full { StepList(steps: s.steps, accent: Palette.accent(s.agent)) }
                 }
                 let sessions = store.ordered
                 if full && sessions.count > 1 {
                     Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-                    SessionList(store: store, sessions: Array(sessions.prefix(5)), showing: s.id)
+                    SessionList(store: store, sessions: Array(sessions.prefix(5)), showing: s.id,
+                                showsAgent: Set(sessions.map(\.agent)).count > 1)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Clawd is napping")
+                    Text("All quiet")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("Progress shows up here when Claude gets to work.")
+                    Text("Progress shows up here when Claude Code, Codex or Antigravity gets to work.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.6))
                 }
@@ -322,6 +329,7 @@ struct PlanProgressBar: View {
 
 struct StepList: View {
     let steps: [PlanStep]
+    var accent: Color = Palette.clawd
     private let limit = 7
 
     var body: some View {
@@ -367,7 +375,7 @@ struct StepList: View {
     private func icon(_ status: StepStatus) -> some View {
         switch status {
         case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.green.opacity(0.8))
-        case .inProgress: Image(systemName: "circle.inset.filled").foregroundStyle(Palette.clawd)
+        case .inProgress: Image(systemName: "circle.inset.filled").foregroundStyle(accent)
         case .pending: Image(systemName: "circle").foregroundStyle(.white.opacity(0.3))
         }
     }
@@ -379,6 +387,8 @@ struct SessionList: View {
     @ObservedObject var store: SessionStore
     let sessions: [Session]
     let showing: String
+    /// With more than one kind of agent running, each row says whose session it is.
+    var showsAgent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -387,7 +397,8 @@ struct SessionList: View {
                 .foregroundStyle(.white.opacity(0.45))
                 .padding(.bottom, 2)
             ForEach(sessions) { session in
-                SessionRow(session: session, isShowing: session.id == showing, isFollowed: store.followed == session.id)
+                SessionRow(session: session, isShowing: session.id == showing, isFollowed: store.followed == session.id,
+                           showsAgent: showsAgent)
                     .contentShape(Rectangle())
                     .onTapGesture { store.follow(session.id) }
             }
@@ -399,6 +410,7 @@ struct SessionRow: View {
     let session: Session
     let isShowing: Bool
     let isFollowed: Bool
+    var showsAgent = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -408,6 +420,15 @@ struct SessionRow: View {
                 .foregroundStyle(.white.opacity(isShowing ? 1 : 0.75))
                 .lineLimit(1)
                 .layoutPriority(1)
+            if showsAgent {
+                Text(session.agent.name)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Palette.accent(session.agent))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Palette.accent(session.agent).opacity(0.18)))
+                    .fixedSize()
+            }
             Text(session.headline)
                 .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.5))
@@ -421,7 +442,7 @@ struct SessionRow: View {
             }
             Image(systemName: isFollowed ? "pin.fill" : "pin")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(isFollowed ? Palette.clawd : .white.opacity(0.3))
+                .foregroundStyle(isFollowed ? Palette.accent(session.agent) : .white.opacity(0.3))
                 .accessibilityLabel(isFollowed ? "Following only this session" : "Follow only this session")
         }
         .padding(.vertical, 4)
@@ -431,7 +452,7 @@ struct SessionRow: View {
         switch session.phase {
         case .waiting: return Palette.amber
         case .done: return Palette.green
-        default: return Palette.clawd
+        default: return Palette.accent(session.agent)
         }
     }
 }

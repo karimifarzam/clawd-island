@@ -210,23 +210,30 @@ final class ClawdSprite: GlyphView {
 
 // MARK: - Status glyphs
 
-/// Three square dots taking turns — a spinner in Clawd's own pixel language.
+/// Three square dots taking turns — a spinner in Clawd's own pixel language, in the colour
+/// of whichever agent is at work.
 struct PixelDots: NSViewRepresentable {
     var scale: CGFloat = 1
+    var agent: Agent = .claude
     func makeNSView(context: Context) -> PixelDotsGlyph { PixelDotsGlyph() }
-    func updateNSView(_ view: PixelDotsGlyph, context: Context) { view.scale = scale }
+    func updateNSView(_ view: PixelDotsGlyph, context: Context) {
+        view.scale = scale
+        view.agent = agent
+    }
 }
 
 final class PixelDotsGlyph: GlyphView {
+    var agent: Agent = .claude {
+        didSet { if agent != oldValue { refresh() } }
+    }
+
     private let dots = (0..<3).map { _ in CALayer() }
 
     override func rebuild() {
         guard let root = layer else { return }
         for (i, dot) in dots.enumerated() {
-            if dot.superlayer == nil {
-                dot.backgroundColor = Palette.clawdCG
-                root.addSublayer(dot)
-            }
+            if dot.superlayer == nil { root.addSublayer(dot) }
+            dot.backgroundColor = Palette.accentNS(agent).cgColor
             dot.removeAllAnimations()
             let side = (4 * scale).rounded()
             dot.frame = CGRect(x: CGFloat(i) * (side + (3 * scale).rounded()), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
