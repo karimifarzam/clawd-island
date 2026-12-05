@@ -520,7 +520,7 @@ final class SessionStore: ObservableObject {
 
     /// Links to a cloud session, if `id` is one ("cse_…" or "session_…"): the desktop app opens
     /// claude://code/<id>, and claude.ai has the same session at /code/<id>.
-    static func cloudLinks(_ id: String) -> (app: URL, web: URL)? {
+    nonisolated static func cloudLinks(_ id: String) -> (app: URL, web: URL)? {
         guard id.count <= 100,
               let prefix = ["cse_", "session_"].first(where: { id.hasPrefix($0) }),
               id.count > prefix.count,

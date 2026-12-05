@@ -79,6 +79,7 @@ Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wh
 - He appears once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
 - "Needs you" and "Done" light up the phone with a sound.
 - He leaves two minutes after the turn finishes.
+- **Tap** him to go to the session. A cloud session opens on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. A session on your Mac can't be opened from the phone, so the tap opens Claude Code on claude.ai instead, where the session is listed if Remote Control is on for it. (A tap can only open the Clawd Island app, which passes the link straight on.)
 - A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
 
 ### What you need
@@ -141,7 +142,7 @@ defaults write local.clawd.island pillHeight 40
 - Only Claude Code sessions show up. Chats in the Claude app or on claude.ai do not send hook events.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
-- On iPhone, tapping the activity opens the Clawd Island app, not the session.
+- On iPhone, a tap opens only cloud sessions themselves. For a session on your Mac it opens Claude Code on claude.ai, and the session is there only if Remote Control is on for it.
 - On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.
 - This is an overlay window, not a real Live Activity: the macOS 27.2 SDK does not offer ActivityKit to Mac apps.
 

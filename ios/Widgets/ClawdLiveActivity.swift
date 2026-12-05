@@ -16,6 +16,7 @@ struct ClawdLiveActivity: Widget {
             LockScreenView(state: context.state, isStale: context.isStale)
                 .activityBackgroundTint(.black)
                 .activitySystemActionForegroundColor(.white)
+                .widgetURL(context.state.tapURL)
         } dynamicIsland: { context in
             let state = context.state
             let pose = ClawdPose.pose(for: state.kind, beat: state.beat)
@@ -60,6 +61,7 @@ struct ClawdLiveActivity: Widget {
                     .frame(width: 20, height: 15)
             }
             .keylineTint(state.kind == .waiting ? Palette.amber : Palette.clawd)
+            .widgetURL(state.tapURL)
         }
     }
 }

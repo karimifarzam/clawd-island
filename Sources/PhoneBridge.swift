@@ -12,6 +12,12 @@ struct PhoneState: Equatable {
     var stepsTotal: Int
     var startedAt: Double
     var finishedAfter: Double
+    /// Where a tap on the phone's activity takes you. Empty: it just opens the iPhone app.
+    var link = ""
+
+    /// Claude Code on claude.ai, where a session from this Mac is listed if Remote Control is
+    /// on for it. The phone can't reach a session on this Mac any other way.
+    static let claudeCodeLink = "https://claude.ai/code"
 
     init(phase: String, headline: String, detail: String, project: String,
          stepsDone: Int = 0, stepsTotal: Int = 0, startedAt: Double = 0, finishedAfter: Double = 0) {
@@ -43,12 +49,17 @@ struct PhoneState: Equatable {
         } else {
             finishedAfter = 0
         }
+        // A cloud session opens itself on claude.ai; one on this Mac can only point there.
+        link = SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? Self.claudeCodeLink
     }
 
     func json(beat: Int) -> [String: Any] {
-        ["phase": phase, "headline": headline, "detail": detail, "project": project,
-         "stepsDone": stepsDone, "stepsTotal": stepsTotal,
-         "startedAt": startedAt, "finishedAfter": finishedAfter, "beat": beat]
+        var json: [String: Any] = [
+            "phase": phase, "headline": headline, "detail": detail, "project": project,
+            "stepsDone": stepsDone, "stepsTotal": stepsTotal,
+            "startedAt": startedAt, "finishedAfter": finishedAfter, "beat": beat]
+        if !link.isEmpty { json["link"] = link }
+        return json
     }
 }
 
@@ -171,8 +182,9 @@ final class PhoneBridge {
     func sendTest() {
         guard let client, pairing?.channel != nil, !live else { return }
         let start = Date().timeIntervalSince1970
-        let first = PhoneState(phase: "working", headline: "Test from \(Self.machine)", detail: "Checking the connection",
+        var first = PhoneState(phase: "working", headline: "Test from \(Self.machine)", detail: "Checking the connection",
                                project: "Clawd Island", stepsDone: 0, stepsTotal: 2, startedAt: start)
+        first.link = PhoneState.claudeCodeLink  // so a tap on the test can be tried too
         Task {
             do {
                 try await client.start(body: startBody(first, title: "Clawd Island", text: "Test from \(Self.machine)."))

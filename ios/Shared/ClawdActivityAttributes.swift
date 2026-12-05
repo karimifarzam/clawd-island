@@ -25,6 +25,10 @@ struct ClawdActivityAttributes: ActivityAttributes {
         var finishedAfter: Double
         /// Counts up with every update, so Clawd can change pose between them.
         var beat: Int
+        /// Where a tap should take you: the session on claude.ai (https://claude.ai/code/<id>)
+        /// for a cloud session, or https://claude.ai/code for one on the Mac. Missing from
+        /// older Macs' pushes; a tap then just opens this app.
+        var link: String? = nil
     }
 
     /// The Mac this activity is reporting from.
@@ -55,6 +59,33 @@ extension ClawdActivityAttributes.ContentState {
         if s < 60 { return "\(s)s" }
         if s < 3600 { return "\(s / 60)m \(s % 60)s" }
         return "\(s / 3600)h \((s % 3600) / 60)m"
+    }
+
+    /// What the activity opens when tapped. A tap can only open this app, so the session link
+    /// rides along in a clawdisland:// URL and the app passes it on (see `ClawdIslandApp`).
+    var tapURL: URL? {
+        guard let link, let target = URL(string: link), Self.isSessionLink(target) else { return nil }
+        var url = URLComponents()
+        url.scheme = Self.scheme
+        url.host = "open"
+        url.queryItems = [URLQueryItem(name: "to", value: target.absoluteString)]
+        return url.url
+    }
+
+    static let scheme = "clawdisland"
+
+    /// Only Claude Code on claude.ai, or one session there, is ever opened from a tap.
+    static func isSessionLink(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host == "claude.ai", url.query == nil, url.fragment == nil,
+              url.user == nil, url.port == nil else { return false }
+        if url.path == "/code" { return true }
+        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].isEmpty, parts[1] == "code" else { return false }
+        let id = parts[2]
+        guard let prefix = ["cse_", "session_"].first(where: { id.hasPrefix($0) }) else { return false }
+        let rest = id.dropFirst(prefix.count)
+        return !rest.isEmpty && id.count <= 100
+            && rest.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
     }
 
     static let preview = Self(

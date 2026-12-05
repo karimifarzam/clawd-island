@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct ClawdIslandApp: App {
@@ -9,7 +10,20 @@ struct ClawdIslandApp: App {
             ContentView()
                 .environmentObject(pairing)
                 .preferredColorScheme(.light)
+                .onOpenURL(perform: passOn)
         }
+    }
+
+    /// A tap on Clawd's Live Activity can only open this app, so it arrives here as
+    /// clawdisland://open?to=<link> and goes straight on to the session on claude.ai, which opens
+    /// in the Claude app if that takes claude.ai links, otherwise in Safari.
+    private func passOn(_ url: URL) {
+        guard url.scheme == ClawdActivityAttributes.ContentState.scheme, url.host == "open",
+              let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                  .queryItems?.first(where: { $0.name == "to" })?.value,
+              let target = URL(string: to),
+              ClawdActivityAttributes.ContentState.isSessionLink(target) else { return }
+        UIApplication.shared.open(target)
     }
 }
 

@@ -29,6 +29,10 @@ targets:
         # Lets this app show Live Activities, and receive updates more often than the default budget.
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # A tap on the Live Activity arrives as clawdisland://open?to=<session link>.
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [clawdisland]
         # Copied into the pairing code, so the Mac knows which app and push environment to address.
         ClawdTeamID: $(DEVELOPMENT_TEAM)
         ClawdAPNsEnvironment: $(CLAWD_APNS_ENVIRONMENT)
