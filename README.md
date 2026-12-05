@@ -136,9 +136,10 @@ defaults write local.clawd.island codexPet hoots
 
 With nothing selected, the island shows the newest pet in `~/.codex/pets`, or else the Codex app's own first pet. With no pet to be found at all (the Codex CLI on its own, say), a small terminal stands in.
 
-- Steps come from Codex's plan (`update_plan`).
+- Steps come from Codex's plan (`update_plan`). `codex exec` offers that tool only when asked to: `codex exec -c tools.update_plan.enabled=true …`.
 - **Needs you** lights up when Codex asks permission to run something, or asks you a question.
 - Stopping a turn by hand puts the pet straight to sleep (Codex says so; Claude Code doesn't).
+- `codex exec` ends its session as soon as its turn is done, so the island keeps showing **done** for a minute before letting the session go.
 - A click brings up the terminal a Codex CLI session runs in, or else the Codex app.
 
 **Antigravity** shows Gemini's four-pointed sparkle. It turns while Antigravity works, faster during tool calls, hops when it needs you, and twinkles when it's done.

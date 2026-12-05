@@ -166,6 +166,8 @@ final class SessionStore: ObservableObject {
     static let rotation: TimeInterval = 8
     /// How long Clawd jumps for joy when a turn finishes.
     static let celebration: TimeInterval = 4
+    /// How long a session that has ended stays on the island, if it ended just after finishing.
+    static let afterEnd: TimeInterval = 60
 
     init() {
         scheduleHousekeeping()
@@ -244,9 +246,22 @@ final class SessionStore: ObservableObject {
             return
         }
         guard let sid = e["session_id"] as? String, !sid.isEmpty, !subagents.contains(sid) else { return }
+        // A run stopped before it began says only that (Codex does); there's nothing to show for it.
+        if name == "Interrupt" && sessions[sid] == nil { return }
 
         if name == "SessionEnd" {
-            remove(sid)
+            // `codex exec` ends its session a moment after its turn is done; Claude Code ends
+            // one when you close it, which may also be just after it finished. Either way,
+            // "done" stays on the island for a little while before the session goes.
+            if let s = sessions[sid], s.phase == .done {
+                let seq = s.seq
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.afterEnd) { [weak self] in
+                    guard let self, self.sessions[sid]?.seq == seq else { return }  // it carried on after all
+                    self.remove(sid)
+                }
+            } else {
+                remove(sid)
+            }
             return
         }
 
