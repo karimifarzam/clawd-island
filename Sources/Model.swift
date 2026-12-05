@@ -31,6 +31,9 @@ struct Session: Identifiable, Equatable {
     var hostSession = ""
     var entrypoint = ""
     var terminal = ""
+    /// For a session in Claude's cloud, its id there ("cse_…" or "session_…"), as the cloud
+    /// relay reports it.
+    var remoteSession = ""
     var phase: Phase = .idle
     var phaseSince = Date()
     var activity = ""
@@ -220,7 +223,11 @@ final class SessionStore: ObservableObject {
             if let host = env["host"] as? String, !host.isEmpty { s.hostSession = host }
             if let entry = env["entry"] as? String, !entry.isEmpty { s.entrypoint = entry }
             if let term = env["term"] as? String, !term.isEmpty { s.terminal = term }
+            if let remote = env["remote"] as? String, !remote.isEmpty { s.remoteSession = remote }
         }
+        // A cloud session has no transcript here; the cloud relay sends its title instead. (Only
+        // for cloud sessions: a local notification's "title" is the notification's, not the session's.)
+        if s.entrypoint == "cloud", let title = e["title"] as? String, !title.isEmpty { s.title = title }
         s.updatedAt = Date()
         s.seq += 1
 
@@ -490,8 +497,8 @@ final class SessionStore: ObservableObject {
         "WarpTerminal": "dev.warp.Warp-Stable", "WezTerm": "com.github.wez.wezterm",
     ]
 
-    /// Brings up the session itself: in the Claude desktop app if it runs there, otherwise the
-    /// terminal it was started from.
+    /// Brings up the session itself: in the Claude desktop app if it runs there or in Claude's
+    /// cloud, otherwise the terminal it was started from.
     func open(_ session: Session) {
         let workspace = NSWorkspace.shared
         if session.hostSession.hasPrefix("local_"),
@@ -500,10 +507,27 @@ final class SessionStore: ObservableObject {
             workspace.open(url)
             return
         }
+        if let link = Self.cloudLinks(session.remoteSession) {
+            // Without the desktop app to take claude:// links, the session opens on claude.ai.
+            workspace.open(workspace.urlForApplication(toOpen: link.app) != nil ? link.app : link.web)
+            return
+        }
         let bundle = Self.terminals[session.terminal] ?? "com.anthropic.claudefordesktop"
         if let app = workspace.urlForApplication(withBundleIdentifier: bundle) {
             workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    /// Links to a cloud session, if `id` is one ("cse_…" or "session_…"): the desktop app opens
+    /// claude://code/<id>, and claude.ai has the same session at /code/<id>.
+    static func cloudLinks(_ id: String) -> (app: URL, web: URL)? {
+        guard id.count <= 100,
+              let prefix = ["cse_", "session_"].first(where: { id.hasPrefix($0) }),
+              id.count > prefix.count,
+              id.dropFirst(prefix.count).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }),
+              let app = URL(string: "claude://code/\(id)"),
+              let web = URL(string: "https://claude.ai/code/\(id)") else { return nil }
+        return (app, web)
     }
 
     // MARK: Announcements (the island briefly opens itself for news)

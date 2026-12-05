@@ -45,6 +45,7 @@ To see a pretend cloud session reach the island (it ends itself after 45 seconds
 
 ## Good to know
 
+- A cloud session shows on the island under its own title. Click it to open it in the Claude desktop app (`claude://code/<id>`), or on claude.ai if the desktop app isn't installed.
 - If your Cloudflare account has no `workers.dev` subdomain yet, Wrangler registers one for the whole account during the first deploy. You can rename it in the dashboard; run `setup.sh` again afterwards and paste the new cloud script.
 - Events that need you, plan changes, and session start and end always go through. Ordinary tool calls go at most every 3 seconds per session.
 - Cloudflare turns away Python's default client name (error 1010), so the cloud hook sends its own.

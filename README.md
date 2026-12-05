@@ -26,7 +26,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 - **Jumps** beside a green check when a turn finishes, with how long it took.
 - **Opens itself** for a few seconds when there is news: a new step, a permission request, a finished turn.
 - **Hover** it for the current activity, the full step list and your other live sessions. **Right-click** for the menu (including Quit).
-- **Click** it to go to the session it is showing: in the Claude desktop app if the session runs there, otherwise the terminal it was started from.
+- **Click** it to go to the session it is showing: in the Claude desktop app if the session runs there or in Claude's cloud (on claude.ai if you don't have the desktop app), otherwise the terminal it was started from.
 - **Takes turns** when several sessions are running. Every eight seconds the island moves on to the next one, scrolls its name through, blinks, and shows its progress. A session that needs you always jumps the queue. To follow just one, click it in the opened panel's session list or pick it from the right-click menu.
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
 - **Adapts to other displays.** On a display without an island, such as a Studio Display, Clawd sits in the menu bar to the left of your icons, which is where macOS puts its own Live Activities there.
@@ -140,7 +140,7 @@ defaults write local.clawd.island pillHeight 40
 
 - Only Claude Code sessions show up. Chats in the Claude app or on claude.ai do not send hook events.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
-- Opening a session from a click works for sessions in the Claude desktop app. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
+- Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
 - On iPhone, tapping the activity opens the Clawd Island app, not the session.
 - On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.
 - This is an overlay window, not a real Live Activity: the macOS 27.2 SDK does not offer ActivityKit to Mac apps.
