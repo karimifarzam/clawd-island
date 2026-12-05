@@ -131,6 +131,7 @@ final class EventServer: @unchecked Sendable {
             guard !data.isEmpty,
                   var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             object["tool_response"] = nil  // can be huge, and the island never shows it
+            object["result"] = nil         // the same, from Antigravity
             if let environment { object["_env"] = environment }
             deliver?(EventBox(object: object))
         }

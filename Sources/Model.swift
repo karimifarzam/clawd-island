@@ -52,6 +52,10 @@ struct Session: Identifiable, Equatable {
     var phase: Phase = .idle
     var phaseSince = Date()
     var activity = ""
+    /// What the agent says it is busy with, when it says (Antigravity does, between tool calls).
+    var focus = ""
+    /// Antigravity's run has paused while a command it started carries on in the background.
+    var awaitingBackground = false
     var waitingReason = ""
     var steps: [PlanStep] = []
     var taskCounter = 0
@@ -92,7 +96,7 @@ struct Session: Identifiable, Equatable {
     var isActive: Bool { phase == .thinking || phase == .working || phase == .waiting }
     var isBusy: Bool { phase == .thinking || phase == .working }
 
-    var activityLine: String { activity.isEmpty ? "Thinking…" : activity }
+    var activityLine: String { activity.isEmpty ? (focus.isEmpty ? "Thinking…" : focus) : activity }
     var toolLine: String { toolCount > 0 ? "\(toolCount) tool call\(toolCount == 1 ? "" : "s") so far" : project }
 
     var headline: String {
@@ -284,21 +288,33 @@ final class SessionStore: ObservableObject {
 
         switch name {
         case "UserPromptSubmit":
-            beginTurn(&s)
+            if s.awaitingBackground {
+                // Not a new prompt: the background command has finished and the run carries on.
+                s.awaitingBackground = false
+            } else {
+                beginTurn(&s)
+            }
             s.setPhase(.thinking)
             s.activity = ""
+
+        case "Background":
+            // Antigravity's run has stopped for now, with a command it started still going in
+            // the background. It picks up again by itself when that finishes, so this isn't "done".
+            s.awaitingBackground = true
+            s.setPhase(.working)
+            if s.activity.isEmpty { s.activity = "Waiting for a background command" }
 
         case "PreToolUse":
             let tool = e["tool_name"] as? String ?? ""
             let input = e["tool_input"] as? [String: Any] ?? [:]
             if !s.isActive { beginTurn(&s) }
-            s.toolCount += 1
+            if !Self.bookkeepingTools.contains(tool) { s.toolCount += 1 }
             if applyPlan(tool, input, &s) {
                 if s.phase != .working { s.setPhase(.thinking) }
             } else if Self.questionTools.contains(tool) {
                 s.setPhase(.waiting)
                 s.waitingReason = "Has a question for you"
-                s.activity = s.project
+                s.activity = Self.question(in: input) ?? s.project
             } else if tool == "ExitPlanMode" {
                 s.setPhase(.waiting)
                 s.waitingReason = "Plan ready for your review"
@@ -359,6 +375,8 @@ final class SessionStore: ObservableObject {
             s.setPhase(.done)
             s.turnEnd = Date()
             s.activity = ""
+            s.focus = ""
+            s.awaitingBackground = false
             // A turn that ends normally finishes the step it was on, if that was the last one.
             if let i = s.currentIndex, !s.steps.contains(where: { $0.status == .pending }) {
                 s.steps[i].status = .completed
@@ -373,6 +391,8 @@ final class SessionStore: ObservableObject {
             s.setPhase(.idle)
             s.turnEnd = Date()
             s.activity = ""
+            s.focus = ""
+            s.awaitingBackground = false
 
         case "PreCompact":
             if s.isActive { s.activity = "Compacting context…" }
@@ -397,6 +417,15 @@ final class SessionStore: ObservableObject {
 
     /// Tools that put a question to you and wait for the answer: Claude Code's, Codex's, Antigravity's.
     private static let questionTools: Set<String> = ["AskUserQuestion", "request_user_input", "ask_question"]
+    /// Antigravity's notes to itself about its plan and what it is on. They aren't work, so they aren't counted.
+    private static let bookkeepingTools: Set<String> = ["update_steps", "update_focus"]
+
+    /// The question such a tool asks (the first, if it asks several).
+    private static func question(in input: [String: Any]) -> String? {
+        guard let text = (input["questions"] as? [[String: Any]])?.first?["question"] as? String else { return nil }
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.isEmpty ? nil : (line.count > 80 ? String(line.prefix(79)) + "…" : line)
+    }
 
     /// Antigravity's hooks speak a dialect of their own: camelCase fields, a conversation rather
     /// than a session, and model invocations rather than prompts. This puts an event into Claude
@@ -405,7 +434,12 @@ final class SessionStore: ObservableObject {
     nonisolated static func fromAntigravity(_ a: [String: Any]) -> [String: Any] {
         let env = a["_env"] as? [String: Any] ?? [:]
         var e: [String: Any] = ["_env": env]
-        e["session_id"] = a["conversationId"]
+        // A subagent has a conversation of its own, under the one that started it. Its tool
+        // calls show under that one; its own starting and stopping aren't the session's.
+        let conversation = a["conversationId"] as? String ?? ""
+        let root = a["rootConversationId"] as? String ?? ""
+        let subagent = !root.isEmpty && root != conversation
+        e["session_id"] = subagent ? root : conversation
         if let cwd = a["cwd"] as? String, !cwd.isEmpty {
             e["cwd"] = cwd
         } else {
@@ -418,17 +452,23 @@ final class SessionStore: ObservableObject {
 
         let name = env["event"] as? String ?? a["hookEventName"] as? String ?? ""
         switch name {
-        case "PreInvocation":
-            // The first model call of a run is where the turn begins.
-            e["hook_event_name"] = (a["invocationNum"] as? Int ?? 0) == 0 ? "UserPromptSubmit" : "PreInvocation"
         case "PreToolUse", "PostToolUse":
             // Steps that aren't tool calls arrive without one; they only show the session is alive.
             e["hook_event_name"] = call == nil ? "Alive" : name
+        case _ where subagent:
+            e["hook_event_name"] = "Alive"
+        case "PreInvocation":
+            // The first model call of a run is where the turn begins.
+            e["hook_event_name"] = (a["invocationNum"] as? Int ?? 0) == 0 ? "UserPromptSubmit" : "PreInvocation"
         case "Stop":
             if a["continuationActive"] as? Bool == true {
                 e["hook_event_name"] = "Alive"  // it carries straight on
+            } else if a["terminationReason"] as? String == "USER_CANCELED" {
+                e["hook_event_name"] = "Interrupt"
+            } else if a["fullyIdle"] as? Bool == false {
+                e["hook_event_name"] = "Background"  // paused on a background command; it will be back
             } else {
-                e["hook_event_name"] = a["terminationReason"] as? String == "USER_CANCELED" ? "Interrupt" : "Stop"
+                e["hook_event_name"] = "Stop"
             }
         default:
             e["hook_event_name"] = name.isEmpty ? "Alive" : name
@@ -440,22 +480,25 @@ final class SessionStore: ObservableObject {
         s.turnStart = Date()
         s.turnEnd = nil
         s.toolCount = 0
+        s.focus = ""
+        s.awaitingBackground = false
         if !s.steps.isEmpty && s.steps.allSatisfy({ $0.status == .completed }) { s.steps = [] }
     }
 
-    /// Understands the plan/todo tools of Claude Code (CLI and desktop app) and Codex. Returns true if `tool` was one.
+    /// Understands the plan/todo tools of Claude Code (CLI and desktop app), Codex and Antigravity. Returns true if `tool` was one.
     private func applyPlan(_ tool: String, _ input: [String: Any], _ s: inout Session) -> Bool {
         func status(_ raw: Any?) -> StepStatus {
             switch raw as? String {
             case "in_progress": return .inProgress
-            case "completed": return .completed
+            case "completed", "done": return .completed
             default: return .pending
             }
         }
         func steps(from raw: Any?) -> [PlanStep]? {
             guard let items = raw as? [[String: Any]] else { return nil }
             return items.compactMap { item in
-                guard let title = (item["content"] as? String) ?? (item["subject"] as? String) ?? (item["step"] as? String),
+                guard let title = (item["content"] as? String) ?? (item["subject"] as? String) ?? (item["step"] as? String)
+                        ?? (item["title"] as? String),
                       !title.isEmpty else { return nil }
                 return PlanStep(title: title, status: status(item["status"]))
             }
@@ -463,6 +506,19 @@ final class SessionStore: ObservableObject {
 
         if tool == "TodoWrite" {
             if let new = steps(from: input["todos"]) { s.steps = new }
+            return true
+        }
+
+        // Antigravity: its step list ("steps", each with a title, "done" when finished), and a
+        // line saying what it is on, which stands until the next one.
+        if tool == "update_steps" {
+            if let new = steps(from: input["steps"]) { s.steps = new }
+            return true
+        }
+        if tool == "update_focus" {
+            if let focus = (input["focus"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !focus.isEmpty {
+                s.focus = focus.count > 80 ? String(focus.prefix(79)) + "…" : focus
+            }
             return true
         }
 
@@ -790,6 +846,8 @@ final class SessionStore: ObservableObject {
             var next = s
             switch s.phase {
             case .thinking where quiet > 10 * 60: next.setPhase(.idle)
+            // A background command that never ends (a dev server, say) isn't work to wait for.
+            case .working where s.awaitingBackground && quiet > 10 * 60: next.setPhase(.idle)
             case .working where quiet > 45 * 60: next.setPhase(.idle)
             case .waiting where quiet > 12 * 3600: next.setPhase(.idle)
             case .done where quiet > 20 * 60: next.setPhase(.idle)

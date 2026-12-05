@@ -145,7 +145,10 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 **Antigravity** shows Gemini's four-pointed sparkle. It turns while Antigravity works, faster during tool calls, hops when it needs you, and twinkles when it's done.
 
 - Antigravity's hooks speak a different dialect (a conversation instead of a session, model invocations instead of prompts); the app translates them.
-- It has no plan or todo tool the island can follow, so there's no step count.
+- Steps come from Antigravity's own step list (`update_steps`), and between tool calls the island shows what Antigravity says it is on (`update_focus`).
+- **Needs you** lights up when Antigravity asks you a question, and shows the question.
+- When Antigravity starts a command in the background and stops to wait for it, it reports that it has stopped. The island keeps showing it at work, since it picks up again by itself, and says "done" only when nothing is left running. If the command never ends (a dev server, say), the sparkle goes to sleep after ten quiet minutes.
+- A subagent's tool calls show under the conversation that started it.
 - A click brings up the Antigravity app.
 - Only conversations that run on this Mac (**This Computer**) use the hooks installed here. Remote conversations need the [relay](#cloud-sessions-optional).
 - Antigravity says nothing when a conversation is closed, so the island lets one go an hour after it last did anything.
@@ -196,6 +199,7 @@ defaults write local.clawd.island pillHeight 40
 
 - Only Claude Code, Codex and Antigravity sessions show up. Chats in the Claude app or on claude.ai, ChatGPT and Gemini do not send hook events.
 - Antigravity has no hook for "waiting for your permission", so the island can't show that it needs you then; it shows the tool it's about to run. It does show when Antigravity asks you a question.
+- An Antigravity conversation outside a project has no folder, so the island calls it "Antigravity".
 - Codex's hooks only run once you've trusted them in Codex (`/hooks`).
 - A Codex pet kept in your ChatGPT account can be shown only after the Codex app has shown it on this Mac, which is when its artwork is downloaded. The island never downloads anything itself.
 - On iPhone, a Codex session shows a small terminal rather than your pet, and a tap on a Codex or Antigravity session only opens the Clawd Island app.

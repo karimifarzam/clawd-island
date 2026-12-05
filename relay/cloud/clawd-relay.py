@@ -29,7 +29,7 @@ KEY = "__KEY__"
 QUIET = 3
 # Tools whose every call matters: plans and todo lists, and questions put to you.
 ALWAYS = ("TodoWrite", "TaskCreate", "TaskUpdate", "AskUserQuestion", "ExitPlanMode",
-          "update_plan", "request_user_input", "ask_question")
+          "update_plan", "update_steps", "request_user_input", "ask_question")
 
 
 def clip(value, length=100):
@@ -90,6 +90,14 @@ def trimmed_input(tool, source):
             kept[key] = steps(source[key], ("content", "subject"))
     if isinstance(source.get("plan"), list):  # Codex's plan: [{"step", "status"}]
         kept["plan"] = [{"step": s["content"], "status": s["status"]} for s in steps(source["plan"], ("step",))]
+    if isinstance(source.get("steps"), list):  # Antigravity's step list: [{"title", "status"}]
+        kept["steps"] = [{"title": s["content"], "status": s["status"]} for s in steps(source["steps"], ("title",))]
+    if isinstance(source.get("focus"), str):  # Antigravity's line about what it is on
+        kept["focus"] = clip(source["focus"])
+    questions = source.get("questions")
+    if isinstance(questions, list) and questions and isinstance(questions[0], dict):
+        # Only the question itself: the island shows it under "Has a question for you".
+        kept["questions"] = [{"question": clip(questions[0].get("question", ""), 120)}]
     return kept
 
 
@@ -117,9 +125,11 @@ def summary(agent, event_name, event):
         cwd = event.get("cwd") or next(iter(event.get("workspacePaths") or []), "")
         if cwd:
             out["cwd"] = clip(cwd, 200)
-        for key in ("invocationNum", "terminationReason", "continuationActive"):
+        for key in ("invocationNum", "terminationReason", "continuationActive", "fullyIdle"):
             if key in event:
                 out[key] = event[key]
+        if event.get("rootConversationId"):  # set apart from the conversation's own id in a subagent
+            out["rootConversationId"] = "cloud-" + event["rootConversationId"]
         if call:
             out["toolCall"] = {"name": call.get("name", ""), "args": trimmed_input(call.get("name", ""), call.get("args"))}
         tool = call.get("name", "") if call else ""
@@ -161,16 +171,18 @@ def send(agent, event_name, event):
         return
     session = out.get("session_id") or out.get("conversationId")
     stamp = "/tmp/clawd-relay-" + re.sub(r"[^A-Za-z0-9-]", "", session)[:64]
+    # Only ordinary events are spaced out, and only against each other: a plan update just
+    # before a tool call mustn't cost the island that call's label.
     if not important:
         try:
             if time.time() - os.path.getmtime(stamp) < QUIET:
                 return
         except OSError:
             pass
-    try:
-        open(stamp, "w").close()
-    except OSError:
-        pass
+        try:
+            open(stamp, "w").close()
+        except OSError:
+            pass
 
     post(out, important)
 
