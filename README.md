@@ -114,9 +114,9 @@ Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
 ## Cloud sessions (optional)
 
-Claude Code sessions in Claude's cloud can show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md). The same relay can carry Codex or Antigravity sessions from another machine of yours, such as a server you work on over SSH.
+Claude Code sessions in Claude's cloud are meant to show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). That hasn't been tried with a real cloud session yet, and may need the hook moved into your repository; see [`relay/`](relay/README.md#claude-code-cloud-sessions). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md). The same relay can carry Codex or Antigravity sessions from another machine of yours, such as a server you work on over SSH.
 
-Codex cloud tasks (**Work in › Cloud**) and Antigravity's Remote Agents (**Remote** instead of **This Computer**) can't be shown. In both, the agent runs on its maker's servers and the cloud machine only runs its commands, so there is nowhere for a hook of yours to run. Claude Code's cloud sessions work because the whole of Claude Code runs in the cloud machine. [`relay/`](relay/README.md#what-cant-be-shown) has the details.
+Codex cloud tasks (**Work in › Cloud**) and Antigravity's Remote Agents (**Remote** instead of **This Computer**) can't be shown. In both, the agent runs on its maker's servers and the cloud machine only runs its commands, so there is nowhere for a hook of yours to run. In Claude Code's cloud sessions, Claude Code itself runs in the cloud machine. [`relay/`](relay/README.md#what-cant-be-shown) has the details.
 
 ## Codex and Antigravity
 

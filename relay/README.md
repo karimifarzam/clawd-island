@@ -2,7 +2,7 @@
 
 Sessions that run somewhere else can't reach the island's socket on your Mac. This folder sets up a small relay of your own on Cloudflare that carries their progress to it:
 
-- **Claude Code sessions in Claude's cloud.**
+- **Claude Code sessions in Claude's cloud**, though this hasn't been tried with a real cloud session, and may not work as set up; see [Claude Code cloud sessions](#claude-code-cloud-sessions).
 - **Codex or Antigravity on another machine of yours**, such as a server you work on over SSH.
 
 It can't show **Codex cloud tasks** or **Antigravity's Remote Agents**; see [What can't be shown](#what-cant-be-shown).
@@ -45,6 +45,8 @@ It signs you in to Cloudflare if needed, deploys the Worker, makes the relay's s
 2. In Claude, edit your cloud environment and paste it into **Setup script**. Paste the script itself, not the command.
 3. Under **Network access**, choose **Limited** and add the relay's host (`setup.sh` prints it, e.g. `clawd-relay.<your-subdomain>.workers.dev`) to **Allowed domains**.
 4. Save, then start a new cloud session. Sessions already running are not affected.
+
+**Not tried with a real cloud session yet, and it may not work as set up.** Claude Code does run inside the cloud machine, but its documentation says a session there runs hooks only from your organization's server-managed settings and from the repository's `.claude/settings.json` (in a session with one repository, outside a project's threads). This script puts the hook in `~/.claude/settings.json` on the cloud machine, which isn't on that list. If nothing reaches the island, the documented place for the hook is the repository's `.claude/settings.json`.
 
 ### Codex on another machine
 
@@ -94,7 +96,7 @@ To see a pretend cloud session reach the island (it ends itself after 45 seconds
 - **Codex cloud tasks** (chats started with **Work in › Cloud**). The cloud machine only runs commands for an agent on OpenAI's servers: the one Codex process in it is `codex exec-server --remote https://codex-cloud-environments.chatgpt.com/api`, and its Codex settings hold no hooks. Hooks are run by the agent, which isn't there. Checked from inside a cloud task on a personal account.
 - **Antigravity's Remote Agents** (conversations started with **Remote**). The same arrangement: the agent runs on Google's side and only sends its commands to the cloud machine. A `hooks.json` there is never read: tried with a hook that only logs the time, in `~/.gemini/config` and in `.agents`, over two turns of a remote conversation. Each conversation also gets a fresh machine, so nothing installed in one is there for the next.
 
-Claude Code's cloud sessions are different: the whole Claude Code program runs in the cloud machine your environment's setup script prepares, so a hook installed there is run. Both other apps do know what their cloud sessions are doing, but neither says so in a way another program on your Mac can follow.
+Claude Code's cloud sessions are different in that Claude Code itself runs in the cloud machine, after your environment's setup script. Whether a hook of yours runs there depends on where it is set; see [Claude Code cloud sessions](#claude-code-cloud-sessions). Both other apps do know what their cloud sessions are doing, but neither says so in a way another program on your Mac can follow.
 
 ## Remove
 
