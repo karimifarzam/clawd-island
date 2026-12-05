@@ -60,7 +60,7 @@ Two things to do once, by hand:
 - **Codex** runs new hooks only after you trust them. In Codex, run `/hooks` (or open **Settings › Hooks** in the app) and trust the Clawd Island hooks. Codex asks again if they ever change.
 - **Antigravity** reads its hooks when it starts, so restart it.
 
-Run it again after pulling changes.
+Run it again after pulling changes: it rebuilds the app whenever the sources are newer than the last build.
 
 ## Uninstall
 
@@ -117,13 +117,21 @@ Claude Code sessions in Claude's cloud can show up on the island as well, throug
 
 Both report to the island through hooks of their own, like Claude Code, and show up the same way: progress, steps, "needs you", "done", taking turns.
 
-**Codex** shows your pet: the one in `~/.codex/pets/` that you hatched with `/hatch` or downloaded. It plays the row of its spritesheet that matches what Codex is doing: *running* while it works, *waiting* when it needs you, *jumping* when a turn is done, then *review*, and *idle* (dimmed, at half speed) while it sleeps. Codex doesn't say which pet you've picked, so the island uses one that Codex's settings mention, otherwise the newest folder in `~/.codex/pets`. To choose:
+**Codex** shows your pet: the one selected in the Codex app under **Settings › Appearance › Pets**. It plays the row of its spritesheet that matches what Codex is doing: *running* while it works, *waiting* when it needs you, *jumping* when a turn is done, then *review*, and *idle* (dimmed, at half speed) while it sleeps.
+
+The Codex app records the selection in `~/.codex/config.toml` (`selected-avatar-id`, under `[desktop]`), and the island reads the pet's spritesheet from wherever Codex keeps it:
+
+- **A pet that comes with the app** (Codex, Dewey, Fireball, Hoots…) is inside the app itself, in `webview.asar`.
+- **A pet of your own**, which Codex keeps in your ChatGPT account, is in the Codex app's cache on this Mac once the app has shown it. The island keeps a copy in `~/.claude/clawd-island/pets`, because a cache forgets.
+- **A pet in `~/.codex/pets/`**, hatched with `/hatch` or downloaded, is in its folder.
+
+A change of pet in Codex turns up on the island within 30 seconds. To show a different pet from the one Codex shows, name a built-in pet (`codex`, `dewey`, `fireball`, `hoots`, `null-signal`, `rocky`, `seedy`, `stacky`, `bsod`), a folder in `~/.codex/pets`, or the path of any folder with a `spritesheet.webp` in it:
 
 ```bash
-defaults write local.clawd.island codexPet <pet-folder-name>
+defaults write local.clawd.island codexPet hoots
 ```
 
-The pets that come built into the Codex app live inside it, where the island can't read them; with one of those, or no pet at all, a small terminal stands in. A new pet turns up within 30 seconds.
+With nothing selected, the island shows the newest pet in `~/.codex/pets`, or else the Codex app's own first pet. With no pet to be found at all (the Codex CLI on its own, say), a small terminal stands in.
 
 - Steps come from Codex's plan (`update_plan`).
 - **Needs you** lights up when Codex asks permission to run something, or asks you a question.
@@ -177,7 +185,8 @@ defaults write local.clawd.island pillHeight 40
 
 - Only Claude Code, Codex and Antigravity sessions show up. Chats in the Claude app or on claude.ai, ChatGPT and Gemini do not send hook events.
 - Antigravity has no hook for "waiting for your permission", so the island can't show that it needs you then; it shows the tool it's about to run. It does show when Antigravity asks you a question.
-- Codex's hooks only run once you've trusted them in Codex (`/hooks`). Built-in Codex pets can't be shown; see [Codex and Antigravity](#codex-and-antigravity).
+- Codex's hooks only run once you've trusted them in Codex (`/hooks`).
+- A Codex pet kept in your ChatGPT account can be shown only after the Codex app has shown it on this Mac, which is when its artwork is downloaded. The island never downloads anything itself.
 - On iPhone, Codex and Antigravity sessions show with Clawd, and a tap opens the Clawd Island app.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
