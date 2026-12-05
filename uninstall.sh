@@ -1,5 +1,6 @@
 #!/bin/bash
-# Removes Clawd Island completely: the login item, the app, and the Claude Code hooks.
+# Removes Clawd Island completely: the login item, the app, and the hooks in Claude Code,
+# Codex and Antigravity.
 # A copy of this script ships inside the app (Contents/Resources), so it works from there too.
 set -uo pipefail
 cd "$(dirname "$0")"

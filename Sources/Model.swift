@@ -4,7 +4,21 @@ import SwiftUI
 
 // MARK: - Session state
 
-/// What a Claude session is doing. Higher raw values win the island when several sessions are live.
+/// Which coding agent a session belongs to. Each has its own figure on the island: Clawd for
+/// Claude Code, your own pet for Codex, Gemini's sparkle for Antigravity.
+enum Agent: String {
+    case claude, codex, antigravity
+
+    var name: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
+        }
+    }
+}
+
+/// What a session is doing. Higher raw values win the island when several sessions are live.
 enum Phase: Int {
     case idle = 0, done, thinking, working, waiting
 }
@@ -22,6 +36,7 @@ struct PlanStep: Identifiable, Equatable {
 
 struct Session: Identifiable, Equatable {
     let id: String
+    var agent: Agent = .claude
     var cwd = ""
     /// The session's own title, read from its transcript once Claude has named it.
     var title = ""
@@ -53,9 +68,9 @@ struct Session: Identifiable, Equatable {
     }
 
     var project: String {
-        if cwd.isEmpty || cwd.contains("/scratch-workspaces/") { return "Claude" }
+        if cwd.isEmpty || cwd.contains("/scratch-workspaces/") { return agent.name }
         let name = (cwd as NSString).lastPathComponent
-        return name.isEmpty ? "Claude" : name
+        return name.isEmpty ? agent.name : name
     }
 
     /// What to call this session: its title once it has one, otherwise its folder.
@@ -119,8 +134,8 @@ struct Session: Identifiable, Equatable {
 
 // MARK: - The sessions
 
-/// Every Claude session this Mac is running, kept up to date from hook events. There is one
-/// store; each display's island (`IslandModel`) shows it in its own way.
+/// Every Claude Code, Codex and Antigravity session this Mac is running, kept up to date from
+/// hook events. There is one store; each display's island (`IslandModel`) shows it in its own way.
 @MainActor
 final class SessionStore: ObservableObject {
     @Published private(set) var sessions: [String: Session] = [:]
@@ -142,6 +157,8 @@ final class SessionStore: ObservableObject {
     /// With several sessions running, the one whose turn it is to be shown.
     private var focusID: String?
     private var titleChecked: [String: Date] = [:]
+    /// Codex subagents' own ids. Their work already shows under the session that started them.
+    private var subagents: Set<String> = []
     /// A session that just finished gets the island for a moment, whoever's turn it was.
     private var spotlight: (id: String, until: Date)?
 
@@ -187,6 +204,13 @@ final class SessionStore: ObservableObject {
         return ordered.first
     }
 
+    /// Whose figure the island shows: the session on show, or else whichever session was busy
+    /// last. Nil when no session is open at all, and the island then keeps out of sight.
+    var figure: Agent? {
+        if let s = primary { return s.agent }
+        return sessions.values.max { $0.updatedAt < $1.updatedAt }?.agent
+    }
+
     var mood: Mood {
         guard let s = primary else { return .sleeping }
         switch s.phase {
@@ -200,23 +224,35 @@ final class SessionStore: ObservableObject {
 
     // MARK: Events
 
-    func handle(_ e: [String: Any]) {
+    func handle(_ event: [String: Any]) {
+        let agent = Agent(rawValue: (event["_env"] as? [String: Any])?["agent"] as? String ?? "") ?? .claude
+        let e = agent == .antigravity ? Self.fromAntigravity(event) : event
         guard let name = e["hook_event_name"] as? String else { return }
         if name.hasPrefix("_") {
             handleControl(name, e)
             return
         }
-        guard let sid = e["session_id"] as? String, !sid.isEmpty else { return }
+
+        // A Codex subagent reports from its own id as well as through the session that
+        // started it; only the latter is kept, as Claude Code's subagents are.
+        if name == "SubagentStart" || name == "SubagentStop" {
+            if let id = e["agent_id"] as? String, !id.isEmpty {
+                if subagents.count > 200 { subagents.removeAll() }
+                subagents.insert(id)
+                remove(id)
+            }
+            return
+        }
+        guard let sid = e["session_id"] as? String, !sid.isEmpty, !subagents.contains(sid) else { return }
 
         if name == "SessionEnd" {
-            sessions[sid] = nil
-            if followed == sid { followed = nil }
-            refocus()
+            remove(sid)
             return
         }
 
         let old = sessions[sid]
         var s = old ?? Session(id: sid)
+        s.agent = agent
         if let cwd = e["cwd"] as? String, !cwd.isEmpty { s.cwd = cwd }
         if let path = e["transcript_path"] as? String, !path.isEmpty { s.transcript = path }
         if let env = e["_env"] as? [String: Any] {
@@ -244,7 +280,7 @@ final class SessionStore: ObservableObject {
             s.toolCount += 1
             if applyPlan(tool, input, &s) {
                 if s.phase != .working { s.setPhase(.thinking) }
-            } else if tool == "AskUserQuestion" {
+            } else if Self.questionTools.contains(tool) {
                 s.setPhase(.waiting)
                 s.waitingReason = "Has a question for you"
                 s.activity = s.project
@@ -255,6 +291,24 @@ final class SessionStore: ObservableObject {
             } else {
                 s.setPhase(.working)
                 s.activity = Self.describe(tool, input)
+            }
+
+        case "PermissionRequest":
+            // Codex is about to ask before running something.
+            let tool = e["tool_name"] as? String ?? ""
+            let input = e["tool_input"] as? [String: Any] ?? [:]
+            if !s.isActive { beginTurn(&s) }
+            s.setPhase(.waiting)
+            s.waitingReason = "Needs your permission"
+            let reason = (input["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            s.activity = reason.isEmpty ? Self.describe(tool, input) : reason
+
+        case "PreInvocation":
+            // Antigravity is about to call its model again. A run that was missed starts here.
+            if !s.isActive {
+                beginTurn(&s)
+                s.setPhase(.thinking)
+                s.activity = ""
             }
 
         case "PostToolUse":
@@ -299,18 +353,72 @@ final class SessionStore: ObservableObject {
                 self?.objectWillChange.send()
             }
 
+        case "Interrupt":
+            // Stopped by hand (Codex says so; Antigravity too, as a cancelled run): no Stop follows.
+            s.setPhase(.idle)
+            s.turnEnd = Date()
+            s.activity = ""
+
         case "PreCompact":
             if s.isActive { s.activity = "Compacting context…" }
 
         default:
-            break  // SessionStart, SubagentStop: nothing to show yet
+            break  // SessionStart and the like: nothing to show yet
         }
 
         sessions[sid] = s
         refocus()
         announceIfNeeded(old: old, new: s)
         // Claude names a session during its first turn, so look again when turns start and end.
-        if s.title.isEmpty || name == "UserPromptSubmit" || name == "Stop" { refreshTitle(of: sid) }
+        if agent == .claude, s.title.isEmpty || name == "UserPromptSubmit" || name == "Stop" { refreshTitle(of: sid) }
+    }
+
+    private func remove(_ id: String) {
+        guard sessions[id] != nil else { return }
+        sessions[id] = nil
+        if followed == id { followed = nil }
+        refocus()
+    }
+
+    /// Tools that put a question to you and wait for the answer: Claude Code's, Codex's, Antigravity's.
+    private static let questionTools: Set<String> = ["AskUserQuestion", "request_user_input", "ask_question"]
+
+    /// Antigravity's hooks speak a dialect of their own: camelCase fields, a conversation rather
+    /// than a session, and model invocations rather than prompts. This puts an event into Claude
+    /// Code's terms. Which event it is comes from the hook's settings (`_env.event`), because the
+    /// payload doesn't reliably say.
+    nonisolated static func fromAntigravity(_ a: [String: Any]) -> [String: Any] {
+        let env = a["_env"] as? [String: Any] ?? [:]
+        var e: [String: Any] = ["_env": env]
+        e["session_id"] = a["conversationId"]
+        if let cwd = a["cwd"] as? String, !cwd.isEmpty {
+            e["cwd"] = cwd
+        } else {
+            e["cwd"] = (a["workspacePaths"] as? [String])?.first
+        }
+        e["transcript_path"] = a["transcriptPath"]
+        let call = a["toolCall"] as? [String: Any]
+        e["tool_name"] = call?["name"]
+        e["tool_input"] = call?["args"]
+
+        let name = env["event"] as? String ?? a["hookEventName"] as? String ?? ""
+        switch name {
+        case "PreInvocation":
+            // The first model call of a run is where the turn begins.
+            e["hook_event_name"] = (a["invocationNum"] as? Int ?? 0) == 0 ? "UserPromptSubmit" : "PreInvocation"
+        case "PreToolUse", "PostToolUse":
+            // Steps that aren't tool calls arrive without one; they only show the session is alive.
+            e["hook_event_name"] = call == nil ? "Alive" : name
+        case "Stop":
+            if a["continuationActive"] as? Bool == true {
+                e["hook_event_name"] = "Alive"  // it carries straight on
+            } else {
+                e["hook_event_name"] = a["terminationReason"] as? String == "USER_CANCELED" ? "Interrupt" : "Stop"
+            }
+        default:
+            e["hook_event_name"] = name.isEmpty ? "Alive" : name
+        }
+        return e
     }
 
     private func beginTurn(_ s: inout Session) {
@@ -320,7 +428,7 @@ final class SessionStore: ObservableObject {
         if !s.steps.isEmpty && s.steps.allSatisfy({ $0.status == .completed }) { s.steps = [] }
     }
 
-    /// Understands the plan/todo tools of the CLI and the desktop app. Returns true if `tool` was one.
+    /// Understands the plan/todo tools of Claude Code (CLI and desktop app) and Codex. Returns true if `tool` was one.
     private func applyPlan(_ tool: String, _ input: [String: Any], _ s: inout Session) -> Bool {
         func status(_ raw: Any?) -> StepStatus {
             switch raw as? String {
@@ -332,7 +440,8 @@ final class SessionStore: ObservableObject {
         func steps(from raw: Any?) -> [PlanStep]? {
             guard let items = raw as? [[String: Any]] else { return nil }
             return items.compactMap { item in
-                guard let title = (item["content"] as? String) ?? (item["subject"] as? String), !title.isEmpty else { return nil }
+                guard let title = (item["content"] as? String) ?? (item["subject"] as? String) ?? (item["step"] as? String),
+                      !title.isEmpty else { return nil }
                 return PlanStep(title: title, status: status(item["status"]))
             }
         }
@@ -342,8 +451,9 @@ final class SessionStore: ObservableObject {
             return true
         }
 
+        // The Claude desktop app's plan ("items"), and Codex's ("plan", of steps).
         if tool == "update_plan" || tool.hasSuffix("__update_plan") {
-            if let new = steps(from: input["items"]) { s.steps = new }
+            if let new = steps(from: input["items"] ?? input["plan"]) { s.steps = new }
             if input["advance"] as? Bool == true {
                 if let i = s.currentIndex { s.steps[i].status = .completed }
                 if let next = s.steps.firstIndex(where: { $0.status == .pending }) { s.steps[next].status = .inProgress }
@@ -377,25 +487,47 @@ final class SessionStore: ObservableObject {
         return tool == "TaskList" || tool == "TaskGet"
     }
 
-    /// A short human label for a tool call, e.g. "Editing Views.swift".
+    /// A short human label for a tool call, e.g. "Editing Views.swift". Knows the tools of
+    /// Claude Code, Codex and Antigravity (whose arguments are capitalised: "CommandLine").
     static func describe(_ tool: String, _ input: [String: Any]) -> String {
-        func str(_ key: String) -> String? {
-            guard let v = input[key] as? String else { return nil }
-            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : t
+        func str(_ keys: String...) -> String? {
+            for key in keys {
+                if let v = input[key] as? String {
+                    let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty { return t }
+                }
+            }
+            return nil
         }
         func clip(_ s: String, _ max: Int) -> String {
             let line = s.split(whereSeparator: \.isNewline).first.map(String.init) ?? s
             return line.count > max ? String(line.prefix(max - 1)) + "…" : line
         }
-        func file(_ key: String = "file_path") -> String {
-            str(key).map { ($0 as NSString).lastPathComponent } ?? "a file"
+        func file(_ keys: String...) -> String {
+            for key in keys.isEmpty ? ["file_path"] : keys {
+                if let path = str(key) { return (path as NSString).lastPathComponent }
+            }
+            return "a file"
+        }
+        func command() -> String? {
+            // Codex's shell takes a string or an argv array, often wrapped in "bash -lc '…'".
+            var text = str("command", "cmd", "CommandLine")
+            if text == nil, let argv = input["command"] as? [String] { text = argv.last }
+            guard var line = text?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty else { return nil }
+            for shell in ["bash -lc ", "zsh -lc ", "sh -c ", "bash -c ", "zsh -c "] where line.hasPrefix(shell) {
+                line = String(line.dropFirst(shell.count)).trimmingCharacters(in: CharacterSet(charactersIn: "'\" "))
+            }
+            return line
         }
 
         switch tool {
-        case "Bash":
+        case "Bash", "exec_command", "shell", "local_shell", "shell_command", "unified_exec":
             if let d = str("description") { return clip(d, 64) }
-            if let c = str("command") { return "Running " + clip(c, 48) }
+            if let c = command() { return "Running " + clip(c, 48) }
+            return "Running a command"
+        case "run_command":
+            if let d = str("toolSummary", "description") { return clip(d, 64) }
+            if let c = command() { return "Running " + clip(c, 48) }
             return "Running a command"
         case "Read": return "Reading \(file())"
         case "Edit", "MultiEdit": return "Editing \(file())"
@@ -403,15 +535,38 @@ final class SessionStore: ObservableObject {
         case "NotebookEdit": return "Editing \(file("notebook_path"))"
         case "Grep": return str("pattern").map { "Searching for “\(clip($0, 32))”" } ?? "Searching the code"
         case "Glob": return str("pattern").map { "Finding \(clip($0, 40))" } ?? "Finding files"
-        case "WebSearch": return str("query").map { "Searching the web for “\(clip($0, 30))”" } ?? "Searching the web"
-        case "WebFetch":
-            if let u = str("url"), let host = URL(string: u)?.host { return "Fetching \(host)" }
+        case "WebSearch", "web_search", "search_web":
+            return str("query", "Query").map { "Searching the web for “\(clip($0, 30))”" } ?? "Searching the web"
+        case "WebFetch", "read_url_content":
+            if let u = str("url", "Url", "URL"), let host = URL(string: u)?.host { return "Fetching \(host)" }
             return "Fetching a page"
-        case "Task", "Agent": return str("description").map { "Agent: \(clip($0, 52))" } ?? "Running an agent"
+        case "Task", "Agent", "spawn_agent", "invoke_subagent":
+            return str("description", "Description", "message").map { "Agent: \(clip($0, 52))" } ?? "Running an agent"
         case "Skill": return str("skill").map { "Using the \($0) skill" } ?? "Using a skill"
         case "ToolSearch": return "Loading tools"
+        // Codex
+        case "apply_patch":
+            return Self.describePatch(str("command", "input", "patch") ?? (input["command"] as? [String])?.last ?? "")
+        case "view_image": return "Looking at an image"
+        // Antigravity
+        case "read_file", "view_file", "view_file_outline", "view_code_item":
+            return "Reading \(file("Path", "AbsolutePath", "File", "TargetFile"))"
+        case "write_file", "write_to_file": return "Writing \(file("Path", "TargetFile", "AbsolutePath"))"
+        case "edit_file", "replace_file_content", "multi_replace_file_content":
+            return "Editing \(file("Path", "TargetFile", "AbsolutePath"))"
+        case "list_dir": return "Looking in \(file("DirectoryPath", "Path"))"
+        case "grep_search": return str("Query", "query").map { "Searching for “\(clip($0, 32))”" } ?? "Searching the code"
+        case "find_by_name": return str("Pattern", "pattern").map { "Finding \(clip($0, 40))" } ?? "Finding files"
+        case "codebase_search": return "Searching the code"
+        case "generate_image": return "Making an image"
         default:
-            guard tool.hasPrefix("mcp__") else { return tool }
+            if tool.hasPrefix("browser_") { return "Using the browser" }
+            guard tool.hasPrefix("mcp__") else {
+                // Antigravity's and Codex's other tools are snake_case: "manage_task" → "Manage task".
+                guard tool.contains("_"), tool == tool.lowercased() else { return tool }
+                let words = tool.replacingOccurrences(of: "_", with: " ")
+                return words.prefix(1).uppercased() + words.dropFirst()
+            }
             let parts = tool.components(separatedBy: "__")
             let action = (parts.last ?? tool).replacingOccurrences(of: "_", with: " ")
             var server = parts.count > 2 ? parts[1].replacingOccurrences(of: "_", with: " ") : ""
@@ -419,6 +574,20 @@ final class SessionStore: ObservableObject {
             let label = action.prefix(1).uppercased() + action.dropFirst()
             return server.isEmpty ? label : "\(server): \(action)"
         }
+    }
+
+    /// "Editing Model.swift", or "Editing Model.swift and 2 more", from a Codex patch's file headers.
+    static func describePatch(_ patch: String) -> String {
+        var files: [(verb: String, name: String)] = []
+        for line in patch.split(whereSeparator: \.isNewline) {
+            for (marker, verb) in [("*** Update File: ", "Editing"), ("*** Add File: ", "Writing"), ("*** Delete File: ", "Deleting")]
+            where line.hasPrefix(marker) {
+                let path = line.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
+                files.append((verb: verb, name: (path as NSString).lastPathComponent))
+            }
+        }
+        guard let first = files.first else { return "Editing files" }
+        return files.count == 1 ? "\(first.verb) \(first.name)" : "\(first.verb) \(first.name) and \(files.count - 1) more"
     }
 
     // MARK: Titles
@@ -498,9 +667,18 @@ final class SessionStore: ObservableObject {
     ]
 
     /// Brings up the session itself: in the Claude desktop app if it runs there or in Claude's
-    /// cloud, otherwise the terminal it was started from.
+    /// cloud, otherwise the terminal it was started from. A Codex or Antigravity session brings
+    /// up its terminal if it was started from one, otherwise the Codex or Antigravity app.
     func open(_ session: Session) {
         let workspace = NSWorkspace.shared
+        if session.agent != .claude {
+            if let bundle = Self.terminals[session.terminal], let app = workspace.urlForApplication(withBundleIdentifier: bundle) {
+                workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+            } else if let app = Self.application(for: session.agent) {
+                workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+            }
+            return
+        }
         if session.hostSession.hasPrefix("local_"),
            session.hostSession.dropFirst(6).allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
            let url = URL(string: "claude://code/continue?session=\(session.hostSession)") {
@@ -516,6 +694,31 @@ final class SessionStore: ObservableObject {
         if let app = workspace.urlForApplication(withBundleIdentifier: bundle) {
             workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    /// The Codex or Antigravity app, wherever it is installed.
+    private static func application(for agent: Agent) -> URL? {
+        let bundles: [String], names: [String]
+        switch agent {
+        case .claude:
+            bundles = ["com.anthropic.claudefordesktop"]
+            names = ["Claude.app"]
+        case .codex:
+            bundles = ["com.openai.codex"]
+            names = ["Codex.app"]
+        case .antigravity:
+            bundles = ["com.google.antigravity"]
+            names = ["Antigravity.app", "Antigravity IDE.app"]
+        }
+        for bundle in bundles {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) { return url }
+        }
+        for folder in ["/Applications", NSHomeDirectory() + "/Applications"] {
+            for name in names where FileManager.default.fileExists(atPath: folder + "/" + name) {
+                return URL(fileURLWithPath: folder + "/" + name)
+            }
+        }
+        return nil
     }
 
     /// Links to a cloud session, if `id` is one ("cse_…" or "session_…"): the desktop app opens
@@ -562,7 +765,9 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// Interrupted turns never send Stop, so quiet sessions are put to bed after a while.
+    /// Interrupted turns never send Stop, so quiet sessions are put to bed after a while, and
+    /// sessions that were never closed are let go of in the end. Antigravity says nothing when a
+    /// conversation is closed, so its sessions are let go of sooner: an hour after they last did anything.
     private func sweep() {
         let now = Date()
         for (id, s) in sessions {
@@ -573,8 +778,9 @@ final class SessionStore: ObservableObject {
             case .working where quiet > 45 * 60: next.setPhase(.idle)
             case .waiting where quiet > 12 * 3600: next.setPhase(.idle)
             case .done where quiet > 20 * 60: next.setPhase(.idle)
-            case .idle where quiet > 6 * 3600:
+            case .idle where quiet > (s.agent == .antigravity ? 3600 : 6 * 3600):
                 sessions[id] = nil
+                if followed == id { followed = nil }
                 continue
             default: break
             }
@@ -655,6 +861,14 @@ final class IslandModel: ObservableObject {
 
     var primary: Session? { store.primary }
     var mood: Mood { store.mood }
+
+    /// `defaults write local.clawd.island alwaysShow -bool true` keeps Clawd napping in the
+    /// island even with no session open, as he used to.
+    static let alwaysShow = UserDefaults.standard.bool(forKey: "alwaysShow")
+
+    /// Whose figure to draw. Nil while no session is open: the island then keeps out of sight.
+    var figure: Agent? { store.figure ?? (Self.alwaysShow ? .claude : nil) }
+    var isPresent: Bool { figure != nil }
 
     var mode: Mode {
         if hovering || pinned { return .full }
@@ -756,6 +970,7 @@ final class IslandModel: ObservableObject {
                 "top": metrics.screenFrame.maxY - metrics.topInset, "placement": "\(placement)",
                 "system": [system.left, system.right], "offsetX": pillOffsetX,
                 "showing": primary?.name ?? "", "followed": store.followed ?? "", "banner": banner ?? "",
+                "figure": figure?.rawValue ?? "", "present": isPresent,
             ]
             if let path = e["path"] as? String, let data = try? JSONSerialization.data(withJSONObject: stats) {
                 try? data.write(to: URL(fileURLWithPath: path))

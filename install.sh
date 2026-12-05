@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs Clawd Island into ~/Applications, starts it now and at every login,
-# and connects Claude Code to it. Safe to run again after a rebuild.
+# and connects Claude Code, Codex and Antigravity (those on this Mac) to it. Safe to run
+# again after a rebuild, or after installing another of them.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -36,5 +37,5 @@ PLIST
 
 sleep 0.5
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-python3 scripts/hooks.py install
+python3 scripts/hooks.py install || echo "Some agents were left unconnected; see above."
 echo "Installed: $DEST (starts at login)"

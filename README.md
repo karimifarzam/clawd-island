@@ -1,6 +1,6 @@
 # Clawd Island
 
-A little pixel Claude that lives in your MacBook's Dynamic Island and shows what Claude Code is doing.
+A little pixel Claude that lives in your MacBook's Dynamic Island and shows what Claude Code is doing. Codex and Antigravity get their own figures: your Codex pet, and Gemini's sparkle.
 
 ![Clawd inside the empty island, and stepping aside for a system activity](docs/island.png)
 
@@ -20,7 +20,8 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 
 ## What it does
 
-- **Sleeps** in the island while no Claude Code session is running.
+- **Shows whose session it is.** Clawd for Claude Code, your own pet for Codex, and Gemini's sparkle for Antigravity. Each acts out the same moods, and the spinner, progress ring and step list take that agent's colour. See [Codex and Antigravity](#codex-and-antigravity).
+- **Keeps out of sight** while no session is open. With sessions open but none working, the figure of whichever was busy last sleeps in the island.
 - **Marches** while Claude works, next to a dot spinner — or, when Claude has a plan or todo list, a progress ring with the step count.
 - **Waves** beside an amber "!" when Claude needs your permission or has a question.
 - **Jumps** beside a green check when a turn finishes, with how long it took.
@@ -36,7 +37,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 ## Requirements
 
 - A MacBook with a Dynamic Island. Built and tested on one machine: a 16-inch PROLED MacBook Pro on macOS 27.2, with two Studio Displays attached. See [Other Macs](#other-macs).
-- [Claude Code](https://claude.com/claude-code), in the desktop app or the terminal.
+- At least one of [Claude Code](https://claude.com/claude-code) (desktop app or terminal), [Codex](https://openai.com/codex) (app, CLI or IDE extension) and [Antigravity](https://antigravity.google) (app, IDE or CLI).
 - Apple's Command Line Tools (`xcode-select --install`), with the macOS 15 SDK or later. Xcode itself is not needed.
 
 ## Install
@@ -52,7 +53,12 @@ cd clawd-island
 1. Builds the app (`build.sh`). Because it is built on your own Mac, there is no Gatekeeper warning.
 2. Copies it to `~/Applications/Clawd Island.app`.
 3. Adds a login item (`~/Library/LaunchAgents/local.clawd.island.plist`) and starts it.
-4. Adds hooks to `~/.claude/settings.json` so Claude Code reports to the island. Your original file is kept as `settings.json.before-clawd-island`.
+4. Adds hooks so each agent reports to the island: Claude Code's in `~/.claude/settings.json`, Codex's in `~/.codex/hooks.json`, and Antigravity's in `~/.gemini/config/hooks.json`. Codex and Antigravity are only connected if they are on your Mac; install one later and run `./install.sh` again. Each file you already had is kept as `<name>.before-clawd-island`.
+
+Two things to do once, by hand:
+
+- **Codex** runs new hooks only after you trust them. In Codex, run `/hooks` (or open **Settings › Hooks** in the app) and trust the Clawd Island hooks. Codex asks again if they ever change.
+- **Antigravity** reads its hooks when it starts, so restart it.
 
 Run it again after pulling changes.
 
@@ -68,7 +74,7 @@ A copy ships inside the app, so this works without the repository too:
 ~/Applications/Clawd\ Island.app/Contents/Resources/uninstall.sh
 ```
 
-It removes the login item, the app, the hooks and `~/.claude/clawd-island`.
+It removes the login item, the app, the hooks (from Claude Code, Codex and Antigravity) and `~/.claude/clawd-island`.
 
 ## On your iPhone (optional)
 
@@ -107,9 +113,33 @@ Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
 Claude Code sessions in Claude's cloud can show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md).
 
+## Codex and Antigravity
+
+Both report to the island through hooks of their own, like Claude Code, and show up the same way: progress, steps, "needs you", "done", taking turns.
+
+**Codex** shows your pet: the one in `~/.codex/pets/` that you hatched with `/hatch` or downloaded. It plays the row of its spritesheet that matches what Codex is doing: *running* while it works, *waiting* when it needs you, *jumping* when a turn is done, then *review*, and *idle* (dimmed, at half speed) while it sleeps. Codex doesn't say which pet you've picked, so the island uses one that Codex's settings mention, otherwise the newest folder in `~/.codex/pets`. To choose:
+
+```bash
+defaults write local.clawd.island codexPet <pet-folder-name>
+```
+
+The pets that come built into the Codex app live inside it, where the island can't read them; with one of those, or no pet at all, a small terminal stands in. A new pet turns up within 30 seconds.
+
+- Steps come from Codex's plan (`update_plan`).
+- **Needs you** lights up when Codex asks permission to run something, or asks you a question.
+- Stopping a turn by hand puts the pet straight to sleep (Codex says so; Claude Code doesn't).
+- A click brings up the terminal a Codex CLI session runs in, or else the Codex app.
+
+**Antigravity** shows Gemini's four-pointed sparkle. It turns while Antigravity works, faster during tool calls, hops when it needs you, and twinkles when it's done.
+
+- Antigravity's hooks speak a different dialect (a conversation instead of a session, model invocations instead of prompts); the app translates them.
+- It has no plan or todo tool the island can follow, so there's no step count.
+- A click brings up the Antigravity app.
+- Antigravity says nothing when a conversation is closed, so the island lets one go an hour after it last did anything.
+
 ## How it works
 
-**Progress comes from Claude Code hooks.** Eight hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PreCompact`, `SessionEnd`) run `clawd-hook`, a small C program that forwards the event's JSON to the app over a Unix socket at `~/.claude/clawd-island/island.sock`. It prints nothing and always exits 0, so it cannot change what Claude does; it takes about 2 ms, and returns at once if the island isn't running. Step counts are read from the plan and todo tool calls Claude makes.
+**Progress comes from hooks.** Claude Code's eight hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PreCompact`, `SessionEnd`), and the matching events of Codex and Antigravity, run `clawd-hook`. It's a small C program that forwards the event's JSON to the app over a Unix socket at `~/.claude/clawd-island/island.sock`, with a note of which agent sent it. It always exits 0 and changes nothing: for Claude Code and Codex it prints nothing, and Antigravity, which expects an answer, gets the one that leaves things as they were (`allow` before a tool, which hands the call on to Antigravity's own permission rules). It takes about 2 ms, and returns at once if the island isn't running. Step counts are read from the plan and todo tool calls the agent makes.
 
 **Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, the session's project name, current step and tool-call label go to Apple's push service on their way to your phone. The optional cloud relay only brings events in: a separate helper receives them from your own Cloudflare Worker, and nothing from your Mac's sessions goes out through it.
 
@@ -121,9 +151,15 @@ Claude Code sessions in Claude's cloud can show up on the island as well, throug
 
 **Animation is free.** Clawd's poses are discrete Core Animation keyframes played by the window server, so the app idles at roughly 0% CPU and about 18 MB while he marches.
 
-The Mac app is about 2,800 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook). The iPhone app is in [`ios/`](ios).
+The Mac app is about 3,500 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook). The iPhone app is in [`ios/`](ios).
 
 ## Tuning
+
+To keep Clawd napping in the island even with no session open, as he used to, and restart the app:
+
+```bash
+defaults write local.clawd.island alwaysShow -bool true
+```
 
 If the pill doesn't line up with your island, nudge it and restart the app:
 
@@ -139,7 +175,10 @@ defaults write local.clawd.island pillHeight 40
 
 ## Limits
 
-- Only Claude Code sessions show up. Chats in the Claude app or on claude.ai do not send hook events.
+- Only Claude Code, Codex and Antigravity sessions show up. Chats in the Claude app or on claude.ai, ChatGPT and Gemini do not send hook events.
+- Antigravity has no hook for "waiting for your permission", so the island can't show that it needs you then; it shows the tool it's about to run. It does show when Antigravity asks you a question.
+- Codex's hooks only run once you've trusted them in Codex (`/hooks`). Built-in Codex pets can't be shown; see [Codex and Antigravity](#codex-and-antigravity).
+- On iPhone, Codex and Antigravity sessions show with Clawd, and a tap opens the Clawd Island app.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
 - On iPhone, a tap opens only cloud sessions themselves. For a session on your Mac it opens Claude Code on claude.ai, and the session is there only if Remote Control is on for it.
@@ -148,7 +187,7 @@ defaults write local.clawd.island pillHeight 40
 
 ## Not affiliated with Anthropic
 
-This is an unofficial, personal project. It is not made, endorsed or supported by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic.
+This is an unofficial, personal project. It is not made, endorsed or supported by Anthropic, OpenAI or Google. "Claude" and "Claude Code" are trademarks of Anthropic; "Codex" is a trademark of OpenAI; "Antigravity" and "Gemini" are trademarks of Google.
 
 ## License
 

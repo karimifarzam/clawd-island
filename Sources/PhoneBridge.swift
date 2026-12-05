@@ -14,6 +14,8 @@ struct PhoneState: Equatable {
     var finishedAfter: Double
     /// Where a tap on the phone's activity takes you. Empty: it just opens the iPhone app.
     var link = ""
+    /// Whose session it is ("Claude", "Codex", "Antigravity"), for the alerts. Not sent as content.
+    var agent = "Claude"
 
     /// Claude Code on claude.ai, where a session from this Mac is listed if Remote Control is
     /// on for it. The phone can't reach a session on this Mac any other way.
@@ -49,8 +51,12 @@ struct PhoneState: Equatable {
         } else {
             finishedAfter = 0
         }
-        // A cloud session opens itself on claude.ai; one on this Mac can only point there.
-        link = SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? Self.claudeCodeLink
+        // A cloud session opens itself on claude.ai; one on this Mac can only point there. Codex
+        // and Antigravity sessions have nowhere to go on the phone, so a tap opens the app.
+        agent = s.agent.name
+        if s.agent == .claude {
+            link = SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? Self.claudeCodeLink
+        }
     }
 
     func json(beat: Int) -> [String: Any] {
@@ -270,7 +276,7 @@ final class PhoneBridge {
     private func start(_ state: PhoneState) {
         guard let client else { return }
         let waiting = state.phase == "waiting"
-        let body = startBody(state, title: waiting ? "Claude needs you" : "Claude is working",
+        let body = startBody(state, title: waiting ? "\(state.agent) needs you" : "\(state.agent) is working",
                              text: "\(state.headline) · \(state.project)", sound: waiting)
         noteStarted(state)
         Task {
@@ -327,9 +333,9 @@ final class PhoneBridge {
         guard state.phase != sent?.phase else { return nil }
         switch state.phase {
         case "waiting":
-            return ["title": "Claude needs you", "body": "\(state.headline) · \(state.project)", "sound": "default"]
+            return ["title": "\(state.agent) needs you", "body": "\(state.headline) · \(state.project)", "sound": "default"]
         case "done":
-            return ["title": "Claude is done", "body": state.detail.isEmpty ? state.project : state.detail, "sound": "default"]
+            return ["title": "\(state.agent) is done", "body": state.detail.isEmpty ? state.project : state.detail, "sound": "default"]
         default:
             return nil
         }
