@@ -91,10 +91,10 @@ To see a pretend cloud session reach the island (it ends itself after 45 seconds
 
 ## What can't be shown
 
-- **Codex cloud tasks** (chats started with **Work in › Cloud**). They are run from OpenAI's side, and OpenAI's documentation says that side runs no command hooks and none from your own configuration; it offers hooks there only to managed workspaces, through an admin's MCP service. Nothing in the cloud machine gets to report.
-- **Antigravity's Remote Agents** (conversations started with **Remote**). The agent runs on Google's side and only sends its commands to the cloud machine. A `hooks.json` there is never read: tried with a hook that only logs the time, in `~/.gemini/config` and in `.agents`, over two turns of a remote conversation. Each conversation also gets a fresh machine, so nothing installed in one is there for the next.
+- **Codex cloud tasks** (chats started with **Work in › Cloud**). The cloud machine only runs commands for an agent on OpenAI's servers: the one Codex process in it is `codex exec-server --remote https://codex-cloud-environments.chatgpt.com/api`, and its Codex settings hold no hooks. Hooks are run by the agent, which isn't there. Checked from inside a cloud task on a personal account.
+- **Antigravity's Remote Agents** (conversations started with **Remote**). The same arrangement: the agent runs on Google's side and only sends its commands to the cloud machine. A `hooks.json` there is never read: tried with a hook that only logs the time, in `~/.gemini/config` and in `.agents`, over two turns of a remote conversation. Each conversation also gets a fresh machine, so nothing installed in one is there for the next.
 
-Both apps do know what those sessions are doing, but neither says so in a way another program on your Mac can follow.
+Claude Code's cloud sessions are different: the whole Claude Code program runs in the cloud machine your environment's setup script prepares, so a hook installed there is run. Both other apps do know what their cloud sessions are doing, but neither says so in a way another program on your Mac can follow.
 
 ## Remove
 

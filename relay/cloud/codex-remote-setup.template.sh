@@ -2,8 +2,8 @@
 # Clawd Island via your own Cloudflare relay: lets Codex sessions on another machine of yours
 # (a server you work on over SSH, a dev box) show up on your Mac's island.
 #
-# Run this on that machine, once. It is not for Codex cloud tasks: those are run from OpenAI's
-# side, which doesn't run hooks like this one, so they can't be shown.
+# Run this on that machine, once. It is not for Codex cloud tasks: in those the agent runs on
+# OpenAI's servers and the cloud machine only runs its commands, so no hook is run there.
 #
 # It installs a Codex hook that sends a short, encrypted summary of what each session is doing
 # to your relay at __HOST__, which only your Mac listens to. The relay sees scrambled text and
