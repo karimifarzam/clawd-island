@@ -88,7 +88,7 @@ To connect a Claude Code cloud environment:
   3. Under Network access, choose Limited and add ${URL#https://} to Allowed domains.
   4. Save, then start a new cloud session.
 
-Codex cloud and Antigravity Remote Agents have scripts of their own; see relay/README.md.
+Codex and Antigravity on another machine of yours have scripts of their own; see relay/README.md.
 
 To check the island without a cloud session:  ./send-test.sh   (or ./send-test.sh codex, ./send-test.sh antigravity)
 DONE

@@ -417,8 +417,9 @@ final class SessionStore: ObservableObject {
 
     /// Tools that put a question to you and wait for the answer: Claude Code's, Codex's, Antigravity's.
     private static let questionTools: Set<String> = ["AskUserQuestion", "request_user_input", "ask_question"]
-    /// Antigravity's notes to itself about its plan and what it is on. They aren't work, so they aren't counted.
-    private static let bookkeepingTools: Set<String> = ["update_steps", "update_focus"]
+    /// An agent's notes to itself about its plan and what it is on: Antigravity's, and the Codex
+    /// app's running summary. They aren't work, so they aren't counted.
+    private static let bookkeepingTools: Set<String> = ["update_steps", "update_focus", "mcp__codex_app__update_running_summary"]
 
     /// The question such a tool asks (the first, if it asks several).
     private static func question(in input: [String: Any]) -> String? {
@@ -518,6 +519,14 @@ final class SessionStore: ObservableObject {
         if tool == "update_focus" {
             if let focus = (input["focus"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !focus.isEmpty {
                 s.focus = focus.count > 80 ? String(focus.prefix(79)) + "…" : focus
+            }
+            return true
+        }
+        // The Codex app says what it is on as three labels: "Running", "Ran", "the test suite".
+        if tool.hasSuffix("__update_running_summary") {
+            if let labels = input["labels"] as? [String], labels.count >= 3 {
+                let focus = "\(labels[0]) \(labels[2])".trimmingCharacters(in: .whitespacesAndNewlines)
+                if !focus.isEmpty { s.focus = focus.count > 80 ? String(focus.prefix(79)) + "…" : focus }
             }
             return true
         }

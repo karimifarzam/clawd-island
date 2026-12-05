@@ -79,9 +79,10 @@ struct PhoneState: Equatable {
 /// activity away, the next one appears with the next long turn.
 ///
 /// Apple's push service turns updates away ("too many requests") when they come every second
-/// or two, as an agent's tool calls do. So only "needs you" and "done" go out at once; a new
-/// step waits a few seconds, anything else longer, and each update carries whatever is true
-/// by the time it leaves. One that is turned away is tried again, a little later each time.
+/// or two, as an agent's tool calls do, and also after an hour of one every twelve seconds. So
+/// only "needs you" and "done" go out at once; a new step waits a few seconds; anything else
+/// waits longer, and longer still the longer the turn has run. Each update carries whatever is
+/// true by the time it leaves. One that is turned away is tried again, a little later each time.
 @MainActor
 final class PhoneBridge {
     private let store: SessionStore
@@ -104,8 +105,12 @@ final class PhoneBridge {
 
     /// A turn shorter than this never starts an activity.
     static let startDelay: TimeInterval = 20
-    /// Routine updates (a new tool call) go out at most this often, at low priority.
-    static let routineInterval: TimeInterval = 12
+    /// Routine updates (a new tool call) go out at most this often, at low priority: often at
+    /// first, when you are most likely to be watching, then less and less.
+    private var routineInterval: TimeInterval {
+        let age = Date().timeIntervalSince(liveSince)
+        return age < 60 ? 15 : (age < 10 * 60 ? 30 : 60)
+    }
     /// A new step, or getting back to work after waiting for you, goes out at most this often.
     static let stepInterval: TimeInterval = 4
     /// How long "Done" stays in the island before the activity ends.
@@ -329,7 +334,7 @@ final class PhoneBridge {
                 wait = Self.stepInterval - since
             } else {
                 // Thinking and working take turns with every tool call: not news.
-                wait = Self.routineInterval - since
+                wait = routineInterval - since
             }
         }
         scheduleUpdate(after: max(wait, quietUntil.timeIntervalSinceNow, 0))
@@ -432,7 +437,7 @@ final class PhoneBridge {
     /// The phone still shows the picture before it, so try again later, with whatever is true by then.
     private func turnedAway(_ state: PhoneState) {
         guard live else { return }
-        backoff = min(60, max(6, backoff * 2))
+        backoff = min(180, max(10, backoff * 2))
         quietUntil = Date().addingTimeInterval(backoff)
         if sent == state { sent = nil }
         scheduleUpdate(after: backoff)

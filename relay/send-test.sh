@@ -3,14 +3,14 @@
 # keeps it there for 45 seconds, then ends it. Watch the island while it runs.
 #
 #   ./send-test.sh               as a Claude Code cloud session
-#   ./send-test.sh codex         as a Codex cloud task
-#   ./send-test.sh antigravity   as an Antigravity remote conversation
+#   ./send-test.sh codex         as a Codex session on another machine
+#   ./send-test.sh antigravity   as an Antigravity conversation on another machine
 set -e
 AGENT=${1:-claude}
 R=~/.claude/clawd-relay
 case "$AGENT" in
     claude) SCRIPT=cloud-setup.sh ;;
-    codex) SCRIPT=codex-cloud-setup.sh ;;
+    codex) SCRIPT=codex-remote-setup.sh ;;
     antigravity) SCRIPT=antigravity-remote-setup.sh ;;
     *) echo "usage: $0 [claude|codex|antigravity]" >&2; exit 1 ;;
 esac

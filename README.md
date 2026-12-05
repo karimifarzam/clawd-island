@@ -32,7 +32,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
 - **Adapts to other displays.** On a display without an island, such as a Studio Display, Clawd sits in the menu bar to the left of your icons, which is where macOS puts its own Live Activities there.
 - **Follows you to your iPhone**, if you set that up: a Live Activity in the phone's Dynamic Island and on its Lock Screen, pushed from your Mac. See [On your iPhone](#on-your-iphone-optional).
-- **Shows cloud sessions too** (Claude Code's cloud sessions, Codex cloud tasks and Antigravity's Remote Agents), if you set up a relay of your own on Cloudflare's free plan. See [Cloud sessions](#cloud-sessions-optional).
+- **Shows Claude Code's cloud sessions too**, and Codex or Antigravity on another machine of yours, if you set up a relay of your own on Cloudflare's free plan. See [Cloud sessions](#cloud-sessions-optional).
 
 ## Requirements
 
@@ -108,13 +108,15 @@ Clawd appears on the phone for a few seconds to confirm. After that, the island'
 
 There is no server. The Mac app talks to Apple Push Notification service itself, signing each request with your push key. It starts the Live Activity with a push-to-start notification and keeps it current over one broadcast channel, so nothing has to travel back from the phone. The pairing code is the only thing the phone hands over: its push-to-start token, plus which app and push environment it belongs to.
 
-Apple's push service turns updates away when they come every second or two, as an agent's tool calls do. So "needs you" and "done" go out at once, a new step within a few seconds, and anything else at most every 12 seconds, each carrying whatever is true by the time it leaves. An update that is turned away all the same is sent again a little later. `~/.claude/clawd-island/iphone.log` records what was started, which alerts went out, and anything Apple refused.
+Apple's push service turns updates away when they come every second or two, as an agent's tool calls do, and also after an hour or so of one every twelve seconds. So "needs you" and "done" go out at once, a new step within a few seconds, and anything else every 15 seconds in a turn's first minute, every 30 for the next ten, and once a minute after that, each carrying whatever is true by the time it leaves. An update that is turned away all the same is sent again a little later. `~/.claude/clawd-island/iphone.log` records what was started, which alerts went out, and anything Apple refused.
 
 Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
 ## Cloud sessions (optional)
 
-Sessions in the cloud can show up on the island as well: Claude Code's cloud sessions, Codex cloud tasks, and Antigravity's Remote Agents (conversations you start with **Remote** chosen instead of **This Computer**). The hooks on your Mac never see those, so they go through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste for each cloud; see [`relay/`](relay/README.md).
+Claude Code sessions in Claude's cloud can show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md). The same relay can carry Codex or Antigravity sessions from another machine of yours, such as a server you work on over SSH.
+
+Codex cloud tasks (**Work in › Cloud**) and Antigravity's Remote Agents (**Remote** instead of **This Computer**) can't be shown: both are run from their maker's side, where no hook of yours is run. [`relay/`](relay/README.md#what-cant-be-shown) has the details.
 
 ## Codex and Antigravity
 
@@ -136,7 +138,7 @@ defaults write local.clawd.island codexPet hoots
 
 With nothing selected, the island shows the newest pet in `~/.codex/pets`, or else the Codex app's own first pet. With no pet to be found at all (the Codex CLI on its own, say), a small terminal stands in.
 
-- Steps come from Codex's plan (`update_plan`). `codex exec` offers that tool only when asked to: `codex exec -c tools.update_plan.enabled=true …`.
+- Steps come from Codex's plan (`update_plan`). Codex offers that tool only when asked to: `codex exec -c tools.update_plan.enabled=true …`, or for every session, the app included, `[tools.update_plan]` with `enabled = true` in `~/.codex/config.toml`. Without it the Codex app still says what it is on, and the island shows that.
 - **Needs you** lights up when Codex asks permission to run something, or asks you a question.
 - Stopping a turn by hand puts the pet straight to sleep (Codex says so; Claude Code doesn't).
 - `codex exec` ends its session as soon as its turn is done, so the island keeps showing **done** for a minute before letting the session go.
@@ -150,7 +152,7 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 - When Antigravity starts a command in the background and stops to wait for it, it reports that it has stopped. The island keeps showing it at work, since it picks up again by itself, and says "done" only when nothing is left running. If the command never ends (a dev server, say), the sparkle goes to sleep after ten quiet minutes.
 - A subagent's tool calls show under the conversation that started it.
 - A click brings up the Antigravity app.
-- Only conversations that run on this Mac (**This Computer**) use the hooks installed here. Remote conversations need the [relay](#cloud-sessions-optional).
+- Only conversations that run on this Mac (**This Computer**) show up. Antigravity runs no hooks for **Remote** conversations, so those can't be shown.
 - Antigravity says nothing when a conversation is closed, so the island lets one go an hour after it last did anything.
 
 ## How it works
@@ -198,6 +200,7 @@ defaults write local.clawd.island pillHeight 40
 ## Limits
 
 - Only Claude Code, Codex and Antigravity sessions show up. Chats in the Claude app or on claude.ai, ChatGPT and Gemini do not send hook events.
+- Codex cloud tasks and Antigravity's Remote Agents don't show up: neither runs hooks. In the Codex app, choose **Work in › This computer**; in Antigravity, **This Computer**.
 - Antigravity has no hook for "waiting for your permission", so the island can't show that it needs you then; it shows the tool it's about to run. It does show when Antigravity asks you a question.
 - An Antigravity conversation outside a project has no folder, so the island calls it "Antigravity".
 - Codex's hooks only run once you've trusted them in Codex (`/hooks`).

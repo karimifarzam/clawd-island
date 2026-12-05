@@ -1,6 +1,11 @@
 # Cloud sessions on Clawd Island
 
-Sessions that run in someone's cloud can't reach the island's socket on your Mac: Claude Code's cloud sessions, Codex cloud tasks, and Antigravity's Remote Agents. This folder sets up a small relay of your own on Cloudflare that carries their progress to it.
+Sessions that run somewhere else can't reach the island's socket on your Mac. This folder sets up a small relay of your own on Cloudflare that carries their progress to it:
+
+- **Claude Code sessions in Claude's cloud.**
+- **Codex or Antigravity on another machine of yours**, such as a server you work on over SSH.
+
+It can't show **Codex cloud tasks** or **Antigravity's Remote Agents**; see [What can't be shown](#what-cant-be-shown).
 
 ```
 cloud session ──hook──▶ your Cloudflare Worker ──WebSocket──▶ helper on your Mac ──socket──▶ Clawd Island
@@ -41,47 +46,55 @@ It signs you in to Cloudflare if needed, deploys the Worker, makes the relay's s
 3. Under **Network access**, choose **Limited** and add the relay's host (`setup.sh` prints it, e.g. `clawd-relay.<your-subdomain>.workers.dev`) to **Allowed domains**.
 4. Save, then start a new cloud session. Sessions already running are not affected.
 
-### Codex cloud tasks
+### Codex on another machine
 
-1. On your Mac, copy the script: `pbcopy < ~/.claude/clawd-relay/codex-cloud-setup.sh`
-2. In Codex, open **Settings › Codex Cloud › Environments**, choose **Edit** from the environment's **…** menu, and paste it into the setup script.
-3. Turn **agent internet access** on. Add the relay's host to the domain allowlist (or keep a preset and add it), and don't restrict HTTP methods to GET, HEAD and OPTIONS: the hook sends with POST, while the agent works.
-4. Save, then start a new cloud task.
+On a machine where you run Codex yourself (the CLI on a server, say):
 
-The script puts the hook in Codex's system hooks file, `/etc/codex/hooks.json`. Codex treats hooks there as set up by whoever runs the machine, here you, through the script you pasted, so it runs them without the `/hooks` review it asks for on your own computer.
+1. On your Mac, copy the script: `pbcopy < ~/.claude/clawd-relay/codex-remote-setup.sh`
+2. Paste it into a terminal on that machine and press Return. It adds the hooks to `~/.codex/hooks.json` there, then tries the relay and says whether it got through.
+3. In Codex on that machine, run `/hooks` and trust the Clawd Island hooks.
 
-### Antigravity Remote Agents
+### Antigravity on another machine
 
-Remote conversations keep `~/.gemini` from one conversation to the next, so the hook needs installing only once:
+On a machine you reach from the Antigravity app with **SSH Host**, or where you run the Antigravity CLI:
 
 1. On your Mac, copy the script: `pbcopy < ~/.claude/clawd-relay/antigravity-remote-setup.sh`
-2. In Antigravity, open any remote conversation, open **Terminal** from its **Overview** panel, paste the script and press Return. It says that the hooks were added, then tries the relay from that machine: if it gets through, it says so and Gemini's sparkle shows on your Mac's island for a few seconds. If it can't, it says why.
-3. Start a new remote conversation.
+2. Paste it into a terminal on that machine and press Return. It adds the hooks to `~/.gemini/config/hooks.json` there, then tries the relay: if it gets through, it says so and Gemini's sparkle shows on your Mac's island for a few seconds.
+3. Start a new conversation on that machine.
 
-You can also save the script as a remote project's setup script (**Project Settings › Environment › Setup script**), which installs the hook in every new conversation of that project. Before each tool call the hook answers "allow", which hands the call on to Antigravity's own permission rules, as if there were no hook.
+Before each tool call the hook answers "allow", which hands the call on to Antigravity's own permission rules, as if there were no hook.
+
+Neither of these two has been tried on a second machine. The hook itself has been run from a Linux machine through the relay to the island, and both agents run the same kind of hook on this Mac.
 
 ### Keep the scripts private
 
 Each script holds the relay's address and key. Running `setup.sh` again keeps both and redeploys.
 
-The hook can also be asked directly, on any cloud machine it is installed on, whether it can reach the relay and whether your Mac is listening: `python3 ~/.gemini/clawd-relay.py check antigravity` (or `~/.codex/clawd-relay.py check codex`, `~/.claude/clawd-relay.py check claude`).
+The hook can also be asked directly, on any machine it is installed on, whether it can reach the relay and whether your Mac is listening: `python3 ~/.gemini/clawd-relay.py check antigravity` (or `~/.codex/clawd-relay.py check codex`, `~/.claude/clawd-relay.py check claude`).
 
 To see a pretend cloud session reach the island (it ends itself after 45 seconds):
 
 ```bash
 ./relay/send-test.sh              # as a Claude Code cloud session
-./relay/send-test.sh codex        # as a Codex cloud task, with your pet
-./relay/send-test.sh antigravity  # as an Antigravity remote conversation
+./relay/send-test.sh codex        # as a Codex session elsewhere, with your pet
+./relay/send-test.sh antigravity  # as an Antigravity conversation elsewhere
 ```
 
 ## Good to know
 
 - A Claude Code cloud session shows on the island under its own title. Click it to open it in the Claude desktop app (`claude://code/<id>`), or on claude.ai if the desktop app isn't installed.
-- A Codex cloud task or an Antigravity remote conversation shows under its working folder, with that agent's figure. A click brings up the Codex or Antigravity app, where it is listed.
+- A Codex or Antigravity session on another machine shows under its working folder, with that agent's figure. A click brings up the Codex or Antigravity app on your Mac.
 - Antigravity reports every call to its model; the hook sends only the first of each turn, so its tool calls aren't crowded out.
 - If your Cloudflare account has no `workers.dev` subdomain yet, Wrangler registers one for the whole account during the first deploy. You can rename it in the dashboard; run `setup.sh` again afterwards and paste the new cloud script.
 - Events that need you, plan changes, and session start and end always go through. Ordinary tool calls go at most every 3 seconds per session.
 - Cloudflare turns away Python's default client name (error 1010), so the cloud hook sends its own.
+
+## What can't be shown
+
+- **Codex cloud tasks** (chats started with **Work in › Cloud**). They are run from OpenAI's side, and OpenAI's documentation says that side runs no command hooks and none from your own configuration; it offers hooks there only to managed workspaces, through an admin's MCP service. Nothing in the cloud machine gets to report.
+- **Antigravity's Remote Agents** (conversations started with **Remote**). The agent runs on Google's side and only sends its commands to the cloud machine. A `hooks.json` there is never read: tried with a hook that only logs the time, in `~/.gemini/config` and in `.agents`, over two turns of a remote conversation. Each conversation also gets a fresh machine, so nothing installed in one is there for the next.
+
+Both apps do know what those sessions are doing, but neither says so in a way another program on your Mac can follow.
 
 ## Remove
 
@@ -92,4 +105,4 @@ rm -rf ~/.claude/clawd-relay
 (cd relay && npx wrangler delete)
 ```
 
-Then take the setup script out of your cloud environments. In an Antigravity remote conversation, also remove the `clawd-island-relay` entry from `~/.gemini/config/hooks.json` and delete `~/.gemini/clawd-relay.py`.
+Then take the setup script out of your Claude cloud environment. On another machine where you ran one of the other scripts, remove the `clawd-relay` entries from `~/.codex/hooks.json` or the `clawd-island-relay` entry from `~/.gemini/config/hooks.json`, and delete the `clawd-relay.py` next to them.

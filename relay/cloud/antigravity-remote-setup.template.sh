@@ -1,11 +1,11 @@
 #!/bin/bash
-# Clawd Island via your own Cloudflare relay: lets Antigravity's Remote Agents (conversations
-# that run in Google's cloud) show up on your Mac.
+# Clawd Island via your own Cloudflare relay: lets Antigravity conversations that run on another
+# machine of yours show up on your Mac's island: a machine you reach from the Antigravity app
+# with "SSH Host", or one where you run the Antigravity CLI.
 #
-# Remote conversations keep ~/.gemini from one conversation to the next, so this needs running
-# only once: open any remote conversation, open Terminal from its Overview panel, paste this
-# script and press Return. Or save it as a remote project's setup script (Project Settings ›
-# Environment › Setup script), which runs it in every new conversation of that project.
+# Run this on that machine, once. It is not for Remote Agents (conversations run "Remote", in
+# Google's cloud): there the agent itself runs on Google's side, only its commands run in the
+# cloud machine, and no hook is ever run, so those conversations can't be shown.
 #
 # It says what it did, and tries the relay: if that works, Gemini's sparkle shows on your Mac's
 # island for a few seconds.
