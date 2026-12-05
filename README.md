@@ -32,7 +32,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
 - **Adapts to other displays.** On a display without an island, such as a Studio Display, Clawd sits in the menu bar to the left of your icons, which is where macOS puts its own Live Activities there.
 - **Follows you to your iPhone**, if you set that up: a Live Activity in the phone's Dynamic Island and on its Lock Screen, pushed from your Mac. See [On your iPhone](#on-your-iphone-optional).
-- **Shows cloud sessions too**, if you set up a relay of your own on Cloudflare's free plan. See [Cloud sessions](#cloud-sessions-optional).
+- **Shows cloud sessions too** (Claude Code's cloud sessions, Codex cloud tasks and Antigravity's Remote Agents), if you set up a relay of your own on Cloudflare's free plan. See [Cloud sessions](#cloud-sessions-optional).
 
 ## Requirements
 
@@ -114,7 +114,7 @@ Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
 ## Cloud sessions (optional)
 
-Claude Code sessions in Claude's cloud can show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md).
+Sessions in the cloud can show up on the island as well: Claude Code's cloud sessions, Codex cloud tasks, and Antigravity's Remote Agents (conversations you start with **Remote** chosen instead of **This Computer**). The hooks on your Mac never see those, so they go through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste for each cloud; see [`relay/`](relay/README.md).
 
 ## Codex and Antigravity
 
@@ -147,6 +147,7 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 - Antigravity's hooks speak a different dialect (a conversation instead of a session, model invocations instead of prompts); the app translates them.
 - It has no plan or todo tool the island can follow, so there's no step count.
 - A click brings up the Antigravity app.
+- Only conversations that run on this Mac (**This Computer**) use the hooks installed here. Remote conversations need the [relay](#cloud-sessions-optional).
 - Antigravity says nothing when a conversation is closed, so the island lets one go an hour after it last did anything.
 
 ## How it works

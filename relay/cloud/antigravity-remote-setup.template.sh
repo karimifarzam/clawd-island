@@ -1,0 +1,48 @@
+#!/bin/bash
+# Clawd Island via your own Cloudflare relay: lets Antigravity's Remote Agents (conversations
+# that run in Google's cloud) show up on your Mac.
+#
+# Remote conversations keep ~/.gemini from one conversation to the next, so this needs running
+# only once: open any remote conversation, open Terminal from its Overview panel, paste this
+# script and press Return. Or save it as a remote project's setup script (Project Settings ›
+# Environment › Setup script), which runs it in every new conversation of that project.
+#
+# It installs an Antigravity hook that sends a short, encrypted summary of what each
+# conversation is doing to your relay at __HOST__, which only your Mac listens to. The relay
+# sees scrambled text and nothing else. Conversations themselves are not changed: before a tool
+# call the hook answers "allow", which hands the call on to Antigravity's own permission rules.
+
+HOOK="$HOME/.gemini/clawd-relay.py"
+mkdir -p "$HOME/.gemini/config"
+
+cat > "$HOOK" <<'CLAWD_RELAY'
+__HOOK__
+CLAWD_RELAY
+chmod 755 "$HOOK"
+
+# Add the hook to Antigravity's hooks file, under a name of its own, keeping anything already there.
+python3 - "$HOOK" <<'CLAWD_HOOKS' || true
+import json
+import os
+import sys
+
+hook = sys.argv[1]
+path = os.path.expanduser("~/.gemini/config/hooks.json")
+try:
+    with open(path) as f:
+        settings = json.load(f)
+except Exception:
+    settings = {}
+entry = {}
+for event in ["PreToolUse", "PostToolUse"]:
+    entry[event] = [{"matcher": "*", "hooks": [
+        {"type": "command", "command": "python3 " + hook + " antigravity " + event, "timeout": 10}]}]
+for event in ["SessionStart", "PreInvocation", "Stop"]:
+    entry[event] = [{"type": "command", "command": "python3 " + hook + " antigravity " + event, "timeout": 10}]
+settings["clawd-island-relay"] = entry
+with open(path, "w") as f:
+    json.dump(settings, f, indent=2)
+print("Clawd Island: hooks added. New remote conversations will show up on your Mac's island.")
+CLAWD_HOOKS
+
+exit 0
