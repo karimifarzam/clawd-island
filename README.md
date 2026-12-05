@@ -173,6 +173,12 @@ To keep Clawd napping in the island even with no session open, as he used to, an
 defaults write local.clawd.island alwaysShow -bool true
 ```
 
+To see exactly what each agent sends (to work out why one doesn't show up, say), record every event as it arrives, and restart the app. The file holds your prompts and tool calls, so delete it when you're done, and turn the log off again with `defaults delete local.clawd.island eventLog`:
+
+```bash
+defaults write local.clawd.island eventLog ~/clawd-events.log
+```
+
 If the pill doesn't line up with your island, nudge it and restart the app:
 
 ```bash
