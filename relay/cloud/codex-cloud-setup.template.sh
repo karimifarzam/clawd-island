@@ -57,4 +57,8 @@ if [ -s "$TMP" ]; then
 fi
 rm -f "$TMP"
 
+# Setup has internet access whatever the agent is allowed, so this shows only that the relay
+# and your Mac are there. Whether the agent's own access lets the hook through shows on the island.
+python3 "$HOOK" check codex quick || true
+
 exit 0

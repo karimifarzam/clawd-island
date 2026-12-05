@@ -55,7 +55,7 @@ The script puts the hook in Codex's system hooks file, `/etc/codex/hooks.json`. 
 Remote conversations keep `~/.gemini` from one conversation to the next, so the hook needs installing only once:
 
 1. On your Mac, copy the script: `pbcopy < ~/.claude/clawd-relay/antigravity-remote-setup.sh`
-2. In Antigravity, open any remote conversation, open **Terminal** from its **Overview** panel, paste the script and press Return. It says "hooks added".
+2. In Antigravity, open any remote conversation, open **Terminal** from its **Overview** panel, paste the script and press Return. It says that the hooks were added, then tries the relay from that machine: if it gets through, it says so and Gemini's sparkle shows on your Mac's island for a few seconds. If it can't, it says why.
 3. Start a new remote conversation.
 
 You can also save the script as a remote project's setup script (**Project Settings › Environment › Setup script**), which installs the hook in every new conversation of that project. Before each tool call the hook answers "allow", which hands the call on to Antigravity's own permission rules, as if there were no hook.
@@ -63,6 +63,8 @@ You can also save the script as a remote project's setup script (**Project Setti
 ### Keep the scripts private
 
 Each script holds the relay's address and key. Running `setup.sh` again keeps both and redeploys.
+
+The hook can also be asked directly, on any cloud machine it is installed on, whether it can reach the relay and whether your Mac is listening: `python3 ~/.gemini/clawd-relay.py check antigravity` (or `~/.codex/clawd-relay.py check codex`, `~/.claude/clawd-relay.py check claude`).
 
 To see a pretend cloud session reach the island (it ends itself after 45 seconds):
 

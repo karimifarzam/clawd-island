@@ -36,4 +36,6 @@ with open(path, "w") as f:
     json.dump(settings, f, indent=2)
 CLAWD_SETTINGS
 
+python3 ~/.claude/clawd-relay.py check claude quick || true
+
 exit 0

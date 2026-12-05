@@ -7,6 +7,9 @@
 # script and press Return. Or save it as a remote project's setup script (Project Settings ›
 # Environment › Setup script), which runs it in every new conversation of that project.
 #
+# It says what it did, and tries the relay: if that works, Gemini's sparkle shows on your Mac's
+# island for a few seconds.
+#
 # It installs an Antigravity hook that sends a short, encrypted summary of what each
 # conversation is doing to your relay at __HOST__, which only your Mac listens to. The relay
 # sees scrambled text and nothing else. Conversations themselves are not changed: before a tool
@@ -14,6 +17,9 @@
 
 HOOK="$HOME/.gemini/clawd-relay.py"
 mkdir -p "$HOME/.gemini/config"
+for tool in python3 openssl; do
+    command -v "$tool" >/dev/null || echo "Clawd Island: this machine has no $tool, which the hook needs."
+done
 
 cat > "$HOOK" <<'CLAWD_RELAY'
 __HOOK__
@@ -42,7 +48,8 @@ for event in ["SessionStart", "PreInvocation", "Stop"]:
 settings["clawd-island-relay"] = entry
 with open(path, "w") as f:
     json.dump(settings, f, indent=2)
-print("Clawd Island: hooks added. New remote conversations will show up on your Mac's island.")
+print("Clawd Island: hooks added to " + path + ". They apply to conversations started from now on.")
 CLAWD_HOOKS
 
-exit 0
+# (No "exit" at the end: pasted into a terminal, that would close it before you could read this.)
+python3 "$HOOK" check antigravity || true

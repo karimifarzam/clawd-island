@@ -6,6 +6,9 @@
     clawd-relay.py antigravity <Event>   Antigravity, which expects an answer: this prints the one
                                          that changes nothing ({"decision":"allow"} before a tool,
                                          which hands the call on to Antigravity's own rules; {} otherwise).
+    clawd-relay.py check <agent>         Says whether this machine can reach your relay and whether
+                                         your Mac is listening, and shows that agent's figure on the
+                                         island for a few seconds. With "quick", it only says.
 
 It answers at once and sends from the background, so it never delays the agent, and it never
 fails: whatever goes wrong, the session carries on as if there were no hook. Your prompts and
@@ -169,24 +172,74 @@ def send(agent, event_name, event):
     except OSError:
         pass
 
+    post(out, important)
+
+
+def post(out, keep):
+    """Seals one summary and hands it to the relay. Returns the relay's answer."""
     sealed = subprocess.run(
         ["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "10000", "-md", "sha256", "-salt",
          "-pass", "env:CLAWD_KEY", "-base64", "-A"],
         input=json.dumps(out, separators=(",", ":")).encode(), capture_output=True,
         env={**os.environ, "CLAWD_KEY": KEY}, timeout=5)
-    if sealed.returncode != 0 or len(sealed.stdout) > 8000:
-        return
+    if sealed.returncode != 0:
+        raise RuntimeError("openssl couldn't seal the event: " + sealed.stderr.decode("utf-8", "ignore").strip()[:200])
+    if len(sealed.stdout) > 8000:
+        return {}
     # Events a Mac that was asleep should still see later are kept on the relay for two hours.
-    url = RELAY + ("?keep=1" if important else "")
+    url = RELAY + ("?keep=1" if keep else "")
     # Cloudflare turns away Python's default client name (error 1010), so it gets its own.
     request = urllib.request.Request(url, data=sealed.stdout, method="POST",
                                      headers={"Content-Type": "text/plain", "User-Agent": "clawd-relay/1"})
-    urllib.request.urlopen(request, timeout=6).read()
+    answer = urllib.request.urlopen(request, timeout=6).read()
+    try:
+        return json.loads(answer)
+    except ValueError:
+        return {}
+
+
+def check(agent, quick):
+    """Tries the relay from this machine and says, in a line, how that went."""
+    host = RELAY.split("://", 1)[-1].split("/", 1)[0]
+    session = "cloud-relay-check-%d" % time.time()
+    folder = "/relay-check"
+
+    def event(name, **more):
+        if agent == "antigravity":
+            return dict({"conversationId": session, "cwd": folder,
+                         "_env": {"entry": "cloud", "agent": "antigravity", "event": name}}, **more)
+        env = {"entry": "cloud"} if agent == "claude" else {"entry": "cloud", "agent": agent}
+        return {"session_id": session, "hook_event_name": name, "cwd": folder, "_env": env}
+
+    start = event("PreInvocation", invocationNum=0) if agent == "antigravity" else event("UserPromptSubmit")
+    try:
+        answer = post(event("SessionEnd") if quick else start, False)
+    except Exception as error:
+        print("Clawd Island: this machine couldn't reach your relay at %s (%s). "
+              "If its network access is limited, allow that host." % (host, error))
+        return
+    if not answer.get("listeners"):
+        print("Clawd Island: the relay answered, but no Mac is listening to it right now. "
+              "Is the helper on your Mac running? (launchctl list | grep clawd.relay)")
+    elif quick:
+        print("Clawd Island: the relay answered, and your Mac is listening.")
+    else:
+        print("Clawd Island: the relay answered, and your Mac is listening. "
+              "Look at your Mac's island: a figure is there for the next few seconds.")
+    if not quick:
+        time.sleep(6)
+        try:
+            post(event("SessionEnd"), False)
+        except Exception:
+            pass
 
 
 def main():
     agent = sys.argv[1] if len(sys.argv) > 1 else "claude"
     event_name = sys.argv[2] if len(sys.argv) > 2 else ""
+    if agent == "check":
+        check(event_name or "claude", "quick" in sys.argv[3:])
+        return
     try:
         event = json.load(sys.stdin)
     except Exception:
