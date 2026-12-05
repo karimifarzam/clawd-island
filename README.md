@@ -31,6 +31,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
 - **Adapts to other displays.** On a display without an island, such as a Studio Display, Clawd sits in the menu bar to the left of your icons, which is where macOS puts its own Live Activities there.
 - **Follows you to your iPhone**, if you set that up: a Live Activity in the phone's Dynamic Island and on its Lock Screen, pushed from your Mac. See [On your iPhone](#on-your-iphone-optional).
+- **Shows cloud sessions too**, if you set up a relay of your own on Cloudflare's free plan. See [Cloud sessions](#cloud-sessions-optional).
 
 ## Requirements
 
@@ -101,11 +102,15 @@ There is no server. The Mac app talks to Apple Push Notification service itself,
 
 Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
+## Cloud sessions (optional)
+
+Claude Code sessions in Claude's cloud can show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md).
+
 ## How it works
 
 **Progress comes from Claude Code hooks.** Eight hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PreCompact`, `SessionEnd`) run `clawd-hook`, a small C program that forwards the event's JSON to the app over a Unix socket at `~/.claude/clawd-island/island.sock`. It prints nothing and always exits 0, so it cannot change what Claude does; it takes about 2 ms, and returns at once if the island isn't running. Step counts are read from the plan and todo tool calls Claude makes.
 
-**Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, the session's project name, current step and tool-call label go to Apple's push service on their way to your phone.
+**Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, the session's project name, current step and tool-call label go to Apple's push service on their way to your phone. The optional cloud relay only brings events in: a separate helper receives them from your own Cloudflare Worker, and nothing from your Mac's sessions goes out through it.
 
 **Sharing the island.** macOS draws its own Live Activities in a pill that grows out from the camera, and offers no API for how wide that pill currently is. But the window server will say which window would take a click at any point (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`), and the system's island takes clicks exactly where its pill is. Clawd Island probes along the band four times a second to find the pill's real edges, and sits one window level below it so the system's content always draws on top.
 

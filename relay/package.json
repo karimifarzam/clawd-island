@@ -1,0 +1,12 @@
+{
+  "name": "clawd-relay",
+  "private": true,
+  "description": "Your own Cloudflare relay that brings Claude Code cloud sessions to Clawd Island",
+  "license": "MIT",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

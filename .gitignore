@@ -1,6 +1,10 @@
 build/
 .DS_Store
 
+# Cloud relay: installed packages and Wrangler's local state
+relay/node_modules/
+relay/.wrangler/
+
 # iPhone app: generated project and personal signing settings
 ios/ClawdIsland.xcodeproj/
 ios/Config/Local.xcconfig
