@@ -22,7 +22,8 @@ final class Pairing: ObservableObject {
     @Published private(set) var previewAgent = ClawdActivityAttributes.ContentState.Agent.claude
 
     private var preview: Activity<ClawdActivityAttributes>?
-    private static let previewName = "Preview"
+    /// The machine named on the preview's activity, so it isn't taken for news from the Mac.
+    static let previewName = "Preview"
     /// Background time asked of iOS so the preview carries on once you've left the app to watch it.
     private var previewTime = UIBackgroundTaskIdentifier.invalid
 
@@ -149,18 +150,43 @@ final class Pairing: ObservableObject {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         let resting = phase == "resting"
+        let now = Date().timeIntervalSince1970
         let state = ClawdActivityAttributes.ContentState(
             phase: phase, headline: resting ? "All quiet" : "Fix the date parser",
             detail: resting ? "Tap to open Claude Code" : "Editing DateParser.swift",
             project: resting ? "Your Mac" : "my-app", stepsDone: resting ? 0 : 1, stepsTotal: resting ? 0 : 3,
-            startedAt: resting ? 0 : Date().timeIntervalSince1970 - 42, finishedAfter: 0, beat: 1,
-            link: "https://claude.ai/code", agent: agent)
+            startedAt: resting ? 0 : now - 42, finishedAfter: 0, beat: 1,
+            link: "https://claude.ai/code", agent: agent,
+            sessions: Self.sampleSessions(now: now), sentAt: now - 6)
         do {
             _ = try Activity.request(attributes: ClawdActivityAttributes(machine: "Still"),
                                      content: .init(state: state, staleDate: nil), pushType: nil)
         } catch {
             previewProblem = error.localizedDescription
         }
+    }
+    /// Five sessions in every state, for screenshots of the Sessions screen.
+    static func sampleSessions(now: Double) -> [SessionSummary] {
+        [
+            SessionSummary(id: "a1", agent: "claude", phase: "working", name: "Fix the date parser", folder: "my-app",
+                           headline: "Handle time zones in the parser", detail: "Editing DateParser.swift",
+                           stepsDone: 2, stepsTotal: 5, startedAt: now - 222, since: now - 20,
+                           link: "https://claude.ai/code/session_01SampleSession", firstStep: 0, stepMarks: "ccipp",
+                           stepTitles: ["Find where dates are parsed", "Reproduce the failing test",
+                                        "Handle time zones in the parser", "Run the full test suite", "Update the changelog"]),
+            SessionSummary(id: "b2", agent: "codex", phase: "waiting", name: "api-server",
+                           headline: "Approve: run the database migration", detail: "npm run migrate",
+                           startedAt: now - 400, since: now - 95),
+            SessionSummary(id: "c3", agent: "antigravity", phase: "working", name: "Landing page refresh", folder: "website",
+                           headline: "Tightening the hero layout", detail: "12 tool calls so far",
+                           startedAt: now - 61, since: now - 4),
+            SessionSummary(id: "d4", agent: "claude", phase: "done", name: "Write the release notes", folder: "docs",
+                           headline: "Done", detail: "Finished in 4m 10s · 23 tool calls",
+                           stepsDone: 3, stepsTotal: 3, startedAt: now - 900, finishedAfter: 250, since: now - 650,
+                           firstStep: 0, stepMarks: "ccc", stepTitles: ["Collect the merged changes", "Draft the notes", "Check the links"]),
+            SessionSummary(id: "e5", agent: "claude", phase: "idle", name: "clawd-island", headline: "Idle", detail: "clawd-island",
+                           since: now - 3 * 3600 - 600),
+        ]
     }
     #endif
 

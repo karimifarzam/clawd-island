@@ -11,7 +11,8 @@ struct ClawdWidgetBundle: WidgetBundle {
 
 /// Clawd on iPhone, or Codex's or Antigravity's figure: in the Dynamic Island while the agent
 /// works, and on the Lock Screen. Between turns the figure rests there on its own, with nothing
-/// on the right, and a tap opens Claude Code.
+/// on the right, and a tap opens Claude Code. With several sessions open on the Mac, the
+/// expanded island and the Lock Screen say so, and that line opens the app's list of them.
 struct ClawdLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClawdActivityAttributes.self) { context in
@@ -46,6 +47,9 @@ struct ClawdLiveActivity: Widget {
                         Summary(state: state)
                         if let progress = state.progress {
                             PlanBar(progress: progress, done: state.stepsDone, total: state.stepsTotal, finished: state.kind == .done, tint: accent)
+                        }
+                        if let line = state.sessionsLine {
+                            SessionsLink(line: line)
                         }
                     }
                     .padding(.horizontal, 6)
@@ -144,6 +148,25 @@ private struct PlanBar: View {
     }
 }
 
+/// "3 sessions · 1 needs you ›": opens the app's list of everything open on the Mac.
+private struct SessionsLink: View {
+    let line: String
+
+    var body: some View {
+        Link(destination: ClawdActivityAttributes.ContentState.sessionsURL) {
+            HStack(spacing: 6) {
+                Image(systemName: "square.stack")
+                Text(line)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+}
+
 private struct LockScreenView: View {
     let state: ClawdActivityAttributes.ContentState
     let isStale: Bool
@@ -175,6 +198,9 @@ private struct LockScreenView: View {
             if let progress = state.progress {
                 PlanBar(progress: progress, done: state.stepsDone, total: state.stepsTotal, finished: state.kind == .done,
                         tint: Palette.accent(state.who))
+            }
+            if let line = state.sessionsLine {
+                SessionsLink(line: line)
             }
         }
         .padding(16)

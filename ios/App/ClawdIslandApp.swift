@@ -4,11 +4,13 @@ import UIKit
 @main
 struct ClawdIslandApp: App {
     @StateObject private var pairing = Pairing()
+    @StateObject private var feed = MacFeed()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(pairing)
+                .environmentObject(feed)
                 .preferredColorScheme(.light)
                 .onOpenURL(perform: passOn)
         }
@@ -16,7 +18,8 @@ struct ClawdIslandApp: App {
 
     /// A tap on Clawd's Live Activity can only open this app, so it arrives here as
     /// clawdisland://open?to=<link> and goes straight on to the session on claude.ai, which opens
-    /// in the Claude app if that takes claude.ai links, otherwise in Safari.
+    /// in the Claude app if that takes claude.ai links, otherwise in Safari. Its "3 sessions" line
+    /// sends clawdisland://sessions, which needs nothing more: the list is the app's first screen.
     private func passOn(_ url: URL) {
         guard url.scheme == ClawdActivityAttributes.ContentState.scheme, url.host == "open",
               let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -27,40 +30,83 @@ struct ClawdIslandApp: App {
     }
 }
 
-/// The whole app is one screen: what this is, how to pair it with the Mac, and a preview.
-/// Day to day it never needs opening — the Mac starts Clawd in the island by itself.
+/// The whole app is one screen. Once the Mac has been heard from, it lists every session open
+/// there; pairing and the preview fold away underneath. Before that, it's what this is, how to
+/// pair it with the Mac, and a preview.
 struct ContentView: View {
     @EnvironmentObject private var pairing: Pairing
+    @EnvironmentObject private var feed: MacFeed
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showsSetup = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                header
-                island
-                if !pairing.activitiesEnabled {
-                    notice("Live Activities are off",
-                           "Turn them on in Settings → Clawd Island → Live Activities, or Clawd has nowhere to appear.")
+        ScrollViewReader { scroller in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if let report = feed.report {
+                        SessionsBoard(report: report, live: feed.live)
+                        if !pairing.activitiesEnabled { activitiesOff }
+                        DisclosureGroup(isExpanded: $showsSetup) {
+                            VStack(alignment: .leading, spacing: 28) {
+                                pairingSteps
+                                preview
+                            }
+                            .padding(.top, 20)
+                        } label: {
+                            Text("Pairing and preview")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Palette.ink)
+                        }
+                        .tint(Palette.graphite)
+                    } else {
+                        header
+                        island
+                        if !pairing.activitiesEnabled { activitiesOff }
+                        pairingSteps
+                        preview
+                    }
                 }
-                pairingSteps
-                preview
+                .padding(.horizontal, 24)
+                .padding(.top, 32)
+                .padding(.bottom, 40)
+                .id(Self.end)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 32)
-            .padding(.bottom, 40)
-        }
-        .background(Palette.paper.ignoresSafeArea())
-        .foregroundStyle(Palette.ink)
-        #if DEBUG
-        .task {
-            // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`, or
-            // `… -previewStill resting -previewAgent codex` for one still that stays put.
-            let defaults = UserDefaults.standard
-            if ProcessInfo.processInfo.arguments.contains("-playPreview") { pairing.runPreview() }
-            if let phase = defaults.string(forKey: "previewStill") {
-                await pairing.showStill(phase, agent: defaults.string(forKey: "previewAgent") ?? "claude")
+            .background(Palette.paper.ignoresSafeArea())
+            .foregroundStyle(Palette.ink)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { feed.refresh() }
             }
+            .task {
+                // Updates arrive as they come, but look again now and then in case one slipped by.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    feed.refresh()
+                }
+            }
+            #if DEBUG
+            .task {
+                // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`, or
+                // `… -previewStill resting -previewAgent codex` for one still that stays put.
+                let defaults = UserDefaults.standard
+                if ProcessInfo.processInfo.arguments.contains("-playPreview") { pairing.runPreview() }
+                if let phase = defaults.string(forKey: "previewStill") {
+                    await pairing.showStill(phase, agent: defaults.string(forKey: "previewAgent") ?? "claude")
+                }
+                // `-previewScrollToEnd YES` shows the bottom of the list.
+                if defaults.bool(forKey: "previewScrollToEnd") {
+                    try? await Task.sleep(for: .seconds(2))
+                    scroller.scrollTo(Self.end, anchor: .bottom)
+                }
+            }
+            #endif
         }
-        #endif
+    }
+
+    private static let end = "end"
+
+    private var activitiesOff: some View {
+        notice("Live Activities are off",
+               "Turn them on in Settings → Clawd Island → Live Activities, or Clawd has nowhere to appear and your sessions can’t reach this app.")
     }
 
     private var header: some View {
@@ -117,7 +163,7 @@ struct ContentView: View {
             }
 
             step(2, "On your Mac, right-click Clawd and choose Pair iPhone from Clipboard.")
-            step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him while he rests to open Claude Code.")
+            step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him while he rests to open Claude Code, and open this app to see every session on your Mac.")
         }
     }
 

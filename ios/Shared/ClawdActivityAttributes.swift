@@ -33,6 +33,13 @@ struct ClawdActivityAttributes: ActivityAttributes {
         /// Whose session it is: "claude", "codex" or "antigravity". Each has its own figure.
         /// Missing from older Macs' pushes, which only knew Claude.
         var agent: String? = nil
+        /// Every session open on the Mac, most pressing first, for the app to list. Missing from
+        /// older Macs' pushes, and from the pairing hello and the Mac's test.
+        var sessions: [SessionSummary]? = nil
+        /// How many more sessions are open than there was room to list.
+        var moreSessions: Int? = nil
+        /// When the Mac sent this, in Unix seconds.
+        var sentAt: Double? = nil
     }
 
     /// The Mac this activity is reporting from.
