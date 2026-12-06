@@ -119,7 +119,7 @@ extension SessionSummary {
         }
     }
 
-    /// Where a tap on "Open" goes: the session on claude.ai, if it's in Claude's cloud.
+    /// Where a tap on its card goes: the session on claude.ai, if it's in Claude's cloud.
     var sessionURL: URL? {
         guard let link, let url = URL(string: link), ClawdActivityAttributes.ContentState.isSessionLink(url) else { return nil }
         return url

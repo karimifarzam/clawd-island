@@ -251,7 +251,21 @@ struct SessionCard: View {
         _showsPlan = State(initialValue: showsPlan)
     }
 
+    /// A card for a session in Claude's cloud opens it on claude.ai (in the Claude app, if that
+    /// takes claude.ai links) when tapped. The plan's bar still just shows the steps.
     var body: some View {
+        if let url = session.sessionURL {
+            Button { openURL(url) } label: { card }
+                .buttonStyle(CardPress())
+                .accessibilityHint("Opens this session on claude.ai")
+        } else {
+            card
+        }
+    }
+
+    @Environment(\.openURL) private var openURL
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
                 FigureTile(session: session, moving: live)
@@ -297,21 +311,11 @@ struct SessionCard: View {
             if let progress = session.progress, !session.isIdle {
                 plan(progress)
             }
-
-            if let url = session.sessionURL {
-                Link(destination: url) {
-                    Label("Open on claude.ai", systemImage: "arrow.up.right")
-                        .font(.system(size: 15, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(Capsule().fill(Palette.ink))
-                        .foregroundStyle(.white)
-                }
-            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Card(highlight: session.needsYou ? Palette.amber : nil))
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     /// Folder, agent, and the time that matters for where it is: how long it has been at work,
@@ -496,6 +500,16 @@ struct FigureTile: View {
         .frame(width: 56, height: 56)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black))
         .accessibilityHidden(true)
+    }
+}
+
+/// A card that opens its session gives a little under the finger.
+private struct CardPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
