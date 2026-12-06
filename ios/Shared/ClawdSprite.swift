@@ -41,6 +41,8 @@ struct ClawdPose: Equatable {
             return ClawdPose(lift: 1, armRight: even ? 3 : 2)
         case .done:
             return ClawdPose(lift: 2, eyes: .smiling, armLeft: 2, armRight: 2)
+        case .resting:
+            return .asleep
         }
     }
 }
@@ -127,13 +129,15 @@ struct FigureSprite: View {
     var asleep = false
 
     var body: some View {
+        // Between turns the figure rests, as it does in the Mac's island.
+        let sleeping = asleep || state.kind == .resting
         switch state.who {
         case .claude:
-            ClawdSprite(pose: asleep ? .asleep : ClawdPose.pose(for: state.kind, beat: state.beat))
+            ClawdSprite(pose: sleeping ? .asleep : ClawdPose.pose(for: state.kind, beat: state.beat))
         case .codex:
-            CodexSprite(phase: state.kind, beat: state.beat, asleep: asleep)
+            CodexSprite(phase: state.kind, beat: state.beat, asleep: sleeping)
         case .antigravity:
-            SparkleSprite(phase: state.kind, beat: state.beat, asleep: asleep)
+            SparkleSprite(phase: state.kind, beat: state.beat, asleep: sleeping)
         }
     }
 }
@@ -177,6 +181,7 @@ struct CodexSprite: View {
         case .working: return Self.prompt + [[8, 8, even ? 2 : 5, 1]]
         case .waiting: return Self.prompt + [[8, 8, 3, 1]]
         case .done: return Self.check
+        case .resting: return Self.prompt
         }
     }
 
@@ -238,6 +243,7 @@ struct SparkleSprite: View {
         case .working: return 0.94
         case .waiting: return even ? 0.94 : 0.84
         case .done: return 1
+        case .resting: return 0.8
         }
     }
 
@@ -270,6 +276,7 @@ struct SparkleSprite: View {
 }
 
 /// The status glyph that sits opposite the figure: a step ring, a spinner of dots, "!" or a check.
+/// Nothing at all while the figure rests between turns.
 struct StatusGlyph: View {
     let state: ClawdActivityAttributes.ContentState
     var size: CGFloat = 18
@@ -312,6 +319,8 @@ struct StatusGlyph: View {
                     }
                 }
             }
+        case .resting:
+            EmptyView()
         }
     }
 }

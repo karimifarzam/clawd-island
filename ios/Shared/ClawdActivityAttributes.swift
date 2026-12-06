@@ -9,7 +9,8 @@ import Foundation
 /// strategies, which would read a `Date` as seconds since 2001.
 struct ClawdActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        /// "thinking", "working", "waiting" or "done".
+        /// "thinking", "working", "waiting" or "done" during a turn; "resting" between turns,
+        /// when the figure stays in the island on its own.
         var phase: String
         /// The step in flight, or what the agent is doing right now.
         var headline: String
@@ -40,7 +41,7 @@ struct ClawdActivityAttributes: ActivityAttributes {
 
 extension ClawdActivityAttributes.ContentState {
     enum Phase: String {
-        case thinking, working, waiting, done
+        case thinking, working, waiting, done, resting
     }
 
     var kind: Phase { Phase(rawValue: phase) ?? .working }

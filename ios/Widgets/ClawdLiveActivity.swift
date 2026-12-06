@@ -10,7 +10,8 @@ struct ClawdWidgetBundle: WidgetBundle {
 }
 
 /// Clawd on iPhone, or Codex's or Antigravity's figure: in the Dynamic Island while the agent
-/// works, and on the Lock Screen.
+/// works, and on the Lock Screen. Between turns the figure rests there on its own, with nothing
+/// on the right, and a tap opens Claude Code.
 struct ClawdLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClawdActivityAttributes.self) { context in
@@ -55,8 +56,10 @@ struct ClawdLiveActivity: Widget {
                     .frame(width: 24, height: 18)
                     .padding(.leading, 2)
             } compactTrailing: {
-                StatusGlyph(state: state, size: 17)
-                    .padding(.trailing, 2)
+                if state.kind != .resting {
+                    StatusGlyph(state: state, size: 17)
+                        .padding(.trailing, 2)
+                }
             } minimal: {
                 FigureSprite(state: state)
                     .frame(width: 20, height: 15)

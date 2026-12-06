@@ -59,6 +59,16 @@ struct PhoneState: Equatable {
         }
     }
 
+    /// Between turns: the figure of whoever was at work last, resting on its own. A tap opens Claude Code.
+    static func resting(_ agent: Agent, on machine: String) -> PhoneState {
+        var state = PhoneState(phase: "resting", headline: "All quiet", detail: "Tap to open Claude Code", project: machine)
+        state.agent = agent
+        state.link = claudeCodeLink
+        return state
+    }
+
+    var isResting: Bool { phase == "resting" }
+
     func json(beat: Int) -> [String: Any] {
         var json: [String: Any] = [
             "phase": phase, "headline": headline, "detail": detail, "project": project,
@@ -74,9 +84,14 @@ struct PhoneState: Equatable {
 ///
 /// One activity follows the session the island would show without taking turns. It starts once a turn has been
 /// running for a little while (quick back-and-forth never reaches the phone) or the moment
-/// the agent needs you, is kept up to date over a broadcast channel, and ends a couple of
-/// minutes after the turn finishes. Nothing comes back from the phone: if you swipe the
-/// activity away, the next one appears with the next long turn.
+/// the agent needs you, and is kept up to date over a broadcast channel. A couple of minutes
+/// after the turn finishes, the figure goes back to resting there on its own, as it does in the
+/// Mac's island (or, with an iPhone app too old for that, or resting switched off, the activity
+/// ends). Each long turn starts a fresh activity, so one you swiped away comes back with it:
+/// nothing comes back from the phone to say it has gone.
+///
+/// iOS ends an activity after eight hours. A resting one is started afresh before then, but
+/// only while someone is at the Mac, because a start lights up the phone.
 ///
 /// Apple's push service turns updates away ("too many requests") when they come every second
 /// or two, as an agent's tool calls do, and also after an hour of one every twelve seconds. So
@@ -91,6 +106,8 @@ final class PhoneBridge {
     private var watching: AnyCancellable?
 
     private var live = false
+    /// The activity on the phone shows the figure resting between turns.
+    private var resting = false
     private var liveSince = Date.distantPast
     private var sent: PhoneState?
     private var lastSend = Date.distantPast
@@ -98,7 +115,15 @@ final class PhoneBridge {
     private var startWork: DispatchWorkItem?
     private var updateWork: DispatchWorkItem?
     private var updateDue = Date.distantFuture
-    private var endWork: DispatchWorkItem?
+    /// Ends the turn on the phone once "done" has been seen for a while.
+    private var finishWork: DispatchWorkItem?
+    /// Checks every few minutes whether the resting activity needs starting afresh.
+    private var restTimer: Timer?
+    /// A resting activity iOS refused to start isn't asked for again before this.
+    private var restRetryAfter = Date.distantPast
+    /// The phone may still show an activity from before this app last started (it rests there
+    /// now), which the first start here ends, so the two don't sit side by side.
+    private var leftover = true
     /// Nothing goes out before this: set when Apple's push service has turned an update away.
     private var quietUntil = Date.distantPast
     private var backoff: TimeInterval = 0
@@ -113,7 +138,7 @@ final class PhoneBridge {
     }
     /// A new step, or getting back to work after waiting for you, goes out at most this often.
     static let stepInterval: TimeInterval = 4
-    /// How long "Done" stays in the island before the activity ends.
+    /// How long "Done" stays in the island before the figure goes back to resting (or the activity ends).
     static let lingerAfterDone: TimeInterval = 120
     /// iOS ends an activity after eight hours; start a fresh one before that.
     static let maxLifetime: TimeInterval = 7.5 * 3600
@@ -131,6 +156,14 @@ final class PhoneBridge {
         watching = store.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.evaluate() }
         }
+        // Puts the figure on the phone to rest at launch, and keeps it there.
+        DispatchQueue.main.async { [weak self] in self?.evaluate() }
+        let timer = Timer(timeInterval: 5 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.evaluate() }
+        }
+        timer.tolerance = 30
+        RunLoop.main.add(timer, forMode: .common)
+        restTimer = timer
     }
 
     // MARK: Pairing (driven from the island's menu)
@@ -144,7 +177,22 @@ final class PhoneBridge {
             guard pairing != nil else { return }
             pairing?.enabled = newValue
             save()
-            if !newValue { end() }
+            if newValue { evaluate() } else { end() }
+        }
+    }
+
+    /// The paired phone's app can show the figure resting between turns.
+    var canRest: Bool { pairing?.canRest ?? false }
+
+    /// Whether the figure stays on the phone between turns, resting in its Dynamic Island. On
+    /// unless switched off, once the phone's app can show it.
+    var keepsResting: Bool {
+        get { canRest && (pairing?.rest ?? true) }
+        set {
+            guard pairing != nil else { return }
+            pairing?.rest = newValue
+            save()
+            if newValue { evaluate() } else if resting { end() }
         }
     }
 
@@ -163,6 +211,7 @@ final class PhoneBridge {
             if let old = pairing, old.bundle == fresh.bundle, old.environment == fresh.environment {
                 fresh.channel = old.channel
             }
+            fresh.rest = pairing?.rest
             var client = try APNsClient(pairing: fresh, keyFile: keyFile)
             if fresh.channel == nil {
                 fresh.channel = try await client.createChannel()
@@ -174,12 +223,13 @@ final class PhoneBridge {
 
             let hello = PhoneState(phase: "done", headline: "Paired with \(Self.machine)",
                                    detail: "Clawd appears here while Claude works.", project: "Clawd Island")
-            try await client.start(body: startBody(hello, title: "Clawd Island", text: "Paired with \(Self.machine)."))
-            noteStarted(hello)
-            scheduleEnd(after: 12)
-            record("paired with \(fresh.device)")
+            let started = launch(hello, title: "Clawd Island", text: "Paired with \(Self.machine).")
+            scheduleFinish(after: 12)
+            try await started?.value
+            record("paired with \(fresh.device)\(fresh.canRest ? "" : " (its app is too old to rest between turns)")")
             return "Paired with \(fresh.device). Clawd should appear in its Dynamic Island for a few seconds now."
         } catch {
+            forget()
             record("pairing failed: \(error)")
             return "Pairing didn't work. \(error)"
         }
@@ -203,16 +253,17 @@ final class PhoneBridge {
 
     /// Plays a short pretend session on the phone, with the figure of the agent named.
     func sendTest(as agent: Agent = .claude) {
-        guard let client, pairing?.channel != nil, !live else { return }
+        guard pairing?.channel != nil, !live || resting else { return }
         let start = Date().timeIntervalSince1970
         var first = PhoneState(phase: "working", headline: "Test from \(Self.machine)", detail: "Checking the connection",
                                project: "Clawd Island", stepsDone: 0, stepsTotal: 2, startedAt: start)
         first.agent = agent
         if agent == .claude { first.link = PhoneState.claudeCodeLink }  // so a tap on the test can be tried too
+        guard let started = launch(first, title: "Clawd Island", text: "Test from \(Self.machine).") else { return }
+        scheduleFinish(after: 20)
         Task {
             do {
-                try await client.start(body: startBody(first, title: "Clawd Island", text: "Test from \(Self.machine)."))
-                noteStarted(first)
+                try await started.value
                 record("test started (\(agent.rawValue))")
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 var next = first
@@ -226,8 +277,8 @@ final class PhoneBridge {
                 next.stepsDone = 2
                 next.finishedAfter = 10
                 send(next, priority: 10, alert: nil)
-                scheduleEnd(after: 8)
             } catch {
+                forget()
                 record("test failed: \(error)")
             }
         }
@@ -248,15 +299,16 @@ final class PhoneBridge {
     private func evaluate() {
         guard client != nil, let pairing, pairing.enabled, pairing.channel != nil else { return }
         let session = store.steady
+        // The phone is following a turn (rather than resting, or showing nothing).
+        let following = live && !resting
 
         if let s = session, s.isActive {
-            endWork?.cancel()
-            endWork = nil
+            finishWork?.cancel()
+            finishWork = nil
             let state = PhoneState(s)
-            if live {
+            if following {
                 if Date().timeIntervalSince(liveSince) > Self.maxLifetime {
-                    end()
-                    start(state)
+                    start(state)  // afresh, before iOS ends this one
                 } else {
                     push(state)
                 }
@@ -277,48 +329,134 @@ final class PhoneBridge {
         } else {
             startWork?.cancel()
             startWork = nil
-            guard live else { return }
-            if let s = session, s.phase == .done {
-                push(PhoneState(s))
-                if endWork == nil { scheduleEnd(after: Self.lingerAfterDone) }
-            } else if endWork == nil {
-                end()
+            if following {
+                if let s = session, s.phase == .done {
+                    push(PhoneState(s))
+                    if finishWork == nil { scheduleFinish(after: Self.lingerAfterDone) }
+                } else if finishWork == nil {
+                    finish()
+                }
+            } else if keepsResting {
+                keepResting()
             }
         }
     }
 
     private func startIfStillBusy() {
-        guard !live, let s = store.steady, s.isActive else { return }
+        guard !live || resting, let s = store.steady, s.isActive else { return }
         start(PhoneState(s))
     }
 
+    /// What the phone should show right now, if anything.
+    private var picture: PhoneState? {
+        if resting { return restingState }
+        guard let s = store.steady, s.phase != .idle else { return nil }
+        return PhoneState(s)
+    }
+
+    private var restingState: PhoneState {
+        .resting(store.figure ?? store.lastUsed, on: Self.machine)
+    }
+
+    /// A turn worth following: a fresh activity for it, in place of whatever the phone showed.
     private func start(_ state: PhoneState) {
-        guard let client else { return }
         let waiting = state.phase == "waiting"
-        let body = startBody(state, title: waiting ? "\(state.agent.name) needs you" : "\(state.agent.name) is working",
-                             text: "\(state.headline) · \(state.project)", sound: waiting)
-        noteStarted(state)
+        guard let started = launch(state, title: waiting ? "\(state.agent.name) needs you" : "\(state.agent.name) is working",
+                                   text: "\(state.headline) · \(state.project)", sound: waiting) else { return }
         Task {
             do {
-                try await client.start(body: body)
+                try await started.value
                 record("started: \(state.agent.name) \(waiting ? "needs you" : "is working")")
                 // The phone subscribes to the channel a moment after it starts; send the
                 // current picture again once it has, in case an early update slipped past.
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
-                if live, let s = store.steady, s.phase != .idle { send(PhoneState(s), priority: 5, alert: nil) }
+                if live, let now = picture { send(now, priority: 5, alert: nil) }
             } catch {
                 record("start failed: \(error)")
-                live = false
-                sent = nil
+                forget()
             }
+        }
+    }
+
+    /// Between turns the figure rests on the phone. It is started when there is none (at launch,
+    /// on pairing, after iOS has ended one) and again before iOS's eight hours are up, but only
+    /// while someone is at the Mac: a start lights up the phone, so it shouldn't come in the night.
+    private func keepResting() {
+        let state = restingState
+        if live {
+            if Date().timeIntervalSince(liveSince) > Self.maxLifetime {
+                if Self.someoneIsAround { startResting(state) }
+            } else {
+                push(state)  // whoever rests there may have changed, after a short turn of another agent's
+            }
+        } else if Self.someoneIsAround, Date() > restRetryAfter {
+            startResting(state)
+        }
+    }
+
+    private func startResting(_ state: PhoneState) {
+        guard let started = launch(state, title: "Clawd Island", text: "Resting here until there's news. Tap to open Claude Code.") else { return }
+        Task {
+            do {
+                try await started.value
+                record("resting (\(state.agent.rawValue))")
+            } catch {
+                record("rest failed: \(error)")
+                forget()
+                restRetryAfter = Date().addingTimeInterval(30 * 60)
+            }
+        }
+    }
+
+    /// The turn the phone followed is over: the figure goes back to resting there, or leaves.
+    private func finish() {
+        finishWork?.cancel()
+        finishWork = nil
+        guard live, keepsResting else {
+            end()
+            return
+        }
+        resting = true
+        updateWork?.cancel()
+        updateWork = nil
+        send(restingState, priority: 5, alert: nil)
+    }
+
+    /// Shows `state` in a fresh activity. Whatever the phone showed before is ended first, and
+    /// given a moment, so that its end can't catch the new one. The returned task fails if Apple
+    /// refused the start.
+    private func launch(_ state: PhoneState, title: String, text: String, sound: Bool = false) -> Task<Void, Error>? {
+        guard let client else { return nil }
+        let previous = live || leftover ? endBody() : nil
+        leftover = false
+        noteStarted(state)
+        return Task {
+            if let previous {
+                try? await client.broadcast(body: previous, priority: 10)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+            try await client.start(body: startBody(state, title: title, text: text, sound: sound))
         }
     }
 
     private func noteStarted(_ state: PhoneState) {
         live = true
+        resting = state.isResting
         liveSince = Date()
         sent = state
         lastSend = Date()
+    }
+
+    /// Nothing is on the phone after all (a start was refused).
+    private func forget() {
+        live = false
+        resting = false
+        sent = nil
+    }
+
+    /// Whether someone has used this Mac in the last quarter of an hour.
+    private static var someoneIsAround: Bool {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 15 * 60
     }
 
     /// "Needs you" and "done" go out at once; a new step in a few seconds; a new tool-call label waits its turn.
@@ -355,9 +493,7 @@ final class PhoneBridge {
     }
 
     private func flush() {
-        guard live, let s = store.steady, s.phase != .idle else { return }
-        let state = PhoneState(s)
-        guard state != sent else { return }
+        guard live, let state = picture, state != sent else { return }
         let alert = alert(for: state)
         let news = alert != nil || sent.map { state.stepsDone != $0.stepsDone || state.stepsTotal != $0.stepsTotal } ?? false
         send(state, priority: news ? 10 : 5, alert: alert)
@@ -375,33 +511,36 @@ final class PhoneBridge {
         }
     }
 
-    private func scheduleEnd(after seconds: TimeInterval) {
-        endWork?.cancel()
+    private func scheduleFinish(after seconds: TimeInterval) {
+        finishWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.endWork = nil
-            self?.end()
+            self?.finishWork = nil
+            self?.finish()
         }
-        endWork = work
+        finishWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
+    /// Takes the activity off the phone.
     private func end() {
         updateWork?.cancel()
         updateWork = nil
         backoff = 0
         quietUntil = .distantPast
-        endWork?.cancel()
-        endWork = nil
-        guard live, let client else { return }
-        let last = sent ?? PhoneState(phase: "done", headline: "Done", detail: "", project: "")
-        live = false
-        sent = nil
-        let now = Date().timeIntervalSince1970
-        let aps: [String: Any] = ["timestamp": Int(now), "event": "end", "content-state": last.json(beat: beat), "dismissal-date": Int(now)]
-        guard let body = try? JSONSerialization.data(withJSONObject: ["aps": aps]) else { return }
+        finishWork?.cancel()
+        finishWork = nil
+        guard live, let client, let body = endBody() else { return }
+        forget()
         Task {
             do { try await client.broadcast(body: body, priority: 10) } catch { record("end failed: \(error)") }
         }
+    }
+
+    private func endBody() -> Data? {
+        let last = sent ?? PhoneState(phase: "done", headline: "Done", detail: "", project: "")
+        let now = Date().timeIntervalSince1970
+        let aps: [String: Any] = ["timestamp": Int(now), "event": "end", "content-state": last.json(beat: beat), "dismissal-date": Int(now)]
+        return try? JSONSerialization.data(withJSONObject: ["aps": aps])
     }
 
     // MARK: Payloads
@@ -415,9 +554,10 @@ final class PhoneBridge {
         var aps: [String: Any] = [
             "timestamp": Int(now), "event": "update",
             "content-state": state.json(beat: beat),
-            // If updates stop arriving (Mac asleep, phone offline), the activity says so.
-            "stale-date": Int(now + 20 * 60),
         ]
+        // If updates stop arriving mid-turn (Mac asleep, phone offline), the activity says so.
+        // Resting, there's nothing to wait for.
+        if !state.isResting { aps["stale-date"] = Int(now + 20 * 60) }
         if let alert { aps["alert"] = alert }
         guard let body = try? JSONSerialization.data(withJSONObject: ["aps": aps]) else { return }
         let title = alert?["title"] as? String
@@ -448,15 +588,15 @@ final class PhoneBridge {
         let now = Date().timeIntervalSince1970
         var alert: [String: Any] = ["title": title, "body": text]
         if sound { alert["sound"] = "default" }
-        let aps: [String: Any] = [
+        var aps: [String: Any] = [
             "timestamp": Int(now), "event": "start",
             "content-state": state.json(beat: beat),
             "attributes-type": "ClawdActivityAttributes",
             "attributes": ["machine": Self.machine],
             "input-push-channel": pairing?.channel ?? "",
-            "stale-date": Int(now + 20 * 60),
             "alert": alert,
         ]
+        if !state.isResting { aps["stale-date"] = Int(now + 20 * 60) }
         return (try? JSONSerialization.data(withJSONObject: ["aps": aps])) ?? Data()
     }
 

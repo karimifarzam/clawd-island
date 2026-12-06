@@ -50,6 +50,10 @@ struct ContentView: View {
         }
         .background(Palette.paper.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
+        .task {
+            // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`.
+            if ProcessInfo.processInfo.arguments.contains("-playPreview") { pairing.runPreview() }
+        }
     }
 
     private var header: some View {
@@ -106,7 +110,7 @@ struct ContentView: View {
             }
 
             step(2, "On your Mac, right-click Clawd and choose Pair iPhone from Clipboard.")
-            step(3, "That’s it. Clawd appears here whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own.")
+            step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him while he rests to open Claude Code.")
         }
     }
 
@@ -114,7 +118,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("See it first")
                 .font(.system(size: 22, weight: .semibold))
-            Text("Plays a 25-second pretend session. Start it, then swipe up to the Home Screen to watch the island. Each play shows the next agent’s figure: \(pairing.previewAgent.name) is up next.")
+            Text("Plays a half-minute pretend session, ending with the figure at rest. Start it, then swipe up to the Home Screen to watch the island. Each play shows the next agent’s figure: \(pairing.previewAgent.name) is up next.")
                 .font(.system(size: 16))
                 .foregroundStyle(Palette.graphite)
                 .fixedSize(horizontal: false, vertical: true)

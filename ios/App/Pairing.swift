@@ -51,11 +51,12 @@ final class Pairing: ObservableObject {
 
     /// `clawd-island:` followed by base64 JSON: the token plus which app and push
     /// environment it belongs to, read from this build so nothing is typed by hand.
+    /// Version 2 tells the Mac this app can show the figure resting between turns.
     var pairingCode: String? {
         guard let startToken else { return nil }
         let info = Bundle.main.infoDictionary ?? [:]
         let payload: [String: Any] = [
-            "v": 1,
+            "v": 2,
             "token": startToken,
             "bundle": Bundle.main.bundleIdentifier ?? "",
             "team": info["ClawdTeamID"] as? String ?? "",
@@ -80,7 +81,8 @@ final class Pairing: ObservableObject {
 
     /// Runs a short pretend session in the island, driven from the app itself, so you can
     /// see how Clawd (or, on the next plays, Codex's and Antigravity's figures) looks without
-    /// the Mac. Leave the app (swipe up) to watch the island.
+    /// the Mac, ending with the figure resting as it does between turns. Leave the app (swipe
+    /// up) to watch the island.
     func runPreview() {
         guard !previewing, activitiesEnabled else { return }
         previewing = true
@@ -102,6 +104,9 @@ final class Pairing: ObservableObject {
             (5, state("waiting", "Needs your permission", "Run the full test suite", done: 1, beat: 3)),
             (4, state("working", "Run the full suite", "Running the test suite", done: 2, beat: 4)),
             (6, state("done", "Done", "Finished in 23s · 9 tool calls", done: 3, beat: 5, took: 23)),
+            (8, ClawdActivityAttributes.ContentState(phase: "resting", headline: "All quiet", detail: "Tap to open Claude Code", project: "Your Mac",
+                                                     stepsDone: 0, stepsTotal: 0, startedAt: 0, finishedAfter: 0, beat: 6,
+                                                     link: "https://claude.ai/code", agent: agent.rawValue)),
         ]
 
         Task {

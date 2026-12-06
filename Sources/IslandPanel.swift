@@ -317,6 +317,9 @@ final class IslandPanelController: NSObject {
         menu.addItem(.separator())
         if let device = phone.pairedDevice {
             menu.addItem(item("Show on \(device)", #selector(togglePhone), on: phone.isEnabled))
+            if phone.canRest {
+                menu.addItem(item("Keep Clawd on \(device) Between Turns", #selector(togglePhoneRest), on: phone.keepsResting))
+            }
             menu.addItem(item("Send Test to iPhone", #selector(testPhone)))
             menu.addItem(item("Pair Again from Clipboard", #selector(pairPhone)))
         } else {
@@ -342,6 +345,10 @@ final class IslandPanelController: NSObject {
 
     @objc private func togglePhone() {
         phone.isEnabled.toggle()
+    }
+
+    @objc private func togglePhoneRest() {
+        phone.keepsResting.toggle()
     }
 
     @objc private func testPhone() {

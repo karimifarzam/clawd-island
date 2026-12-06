@@ -13,6 +13,12 @@ struct PhonePairing: Codable, Equatable {
     /// The broadcast channel the phone's activities listen on. Created once, on pairing.
     var channel: String?
     var enabled = true
+    /// The pairing code's version. From 2, the iPhone app can show the figure resting between turns.
+    var version: Int?
+    /// Whether the figure stays on the phone between turns. Nil: yes, if the phone can show it.
+    var rest: Bool?
+
+    var canRest: Bool { (version ?? 1) >= 2 }
 
     static let prefix = "clawd-island:"
 
@@ -29,7 +35,8 @@ struct PhonePairing: Codable, Equatable {
         return PhonePairing(
             token: token, bundle: bundle, team: team,
             environment: object["environment"] as? String == "production" ? "production" : "development",
-            device: object["device"] as? String ?? "iPhone")
+            device: object["device"] as? String ?? "iPhone",
+            version: object["v"] as? Int)
     }
 }
 
