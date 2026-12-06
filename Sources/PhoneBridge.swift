@@ -16,6 +16,11 @@ struct PhoneState: Equatable {
     var link = ""
     /// Whose session it is: named in the alerts, and sent so the phone can draw that agent's figure.
     var agent = Agent.claude
+    /// Every session open on this Mac, for the phone's app to list: not only the one above.
+    /// Nil leaves the list out of the push (the pairing hello and the test have none to show).
+    var sessions: [PhoneSession]? = nil
+    /// Sessions open beyond those listed, which there wasn't room for.
+    var moreSessions = 0
 
     /// Claude Code on claude.ai, where a session from this Mac is listed if Remote Control is
     /// on for it. The phone can't reach a session on this Mac any other way.
@@ -42,7 +47,7 @@ struct PhoneState: Equatable {
         }
         headline = String(s.headline.prefix(80))
         detail = String(s.subline.prefix(80))
-        project = s.project
+        project = String(s.project.prefix(60))
         stepsDone = s.completed
         stepsTotal = s.total
         startedAt = s.turnStart?.timeIntervalSince1970 ?? 0
@@ -69,13 +74,144 @@ struct PhoneState: Equatable {
 
     var isResting: Bool { phase == "resting" }
 
+    /// The list of sessions, as much of it as is news: one opening or closing, needing you,
+    /// finishing, or moving on a step. Thinking and working take turns with every tool call, so
+    /// they count as one.
+    var milestones: [String] {
+        (sessions ?? []).map { "\($0.id) \($0.phase == "thinking" ? "working" : $0.phase) \($0.stepsDone)/\($0.stepsTotal)" }
+            .sorted() + ["+\(moreSessions)"]
+    }
+
+    /// Makes the list of sessions smaller, for a push that would otherwise be too big: the steps
+    /// of the least pressing session that lists any go first, then the least pressing sessions.
+    /// False once there's nothing left to take.
+    mutating func shed() -> Bool {
+        guard var list = sessions, !list.isEmpty else { return false }
+        if let i = list.lastIndex(where: { !$0.stepTitles.isEmpty }) {
+            list[i].stepTitles = []
+            list[i].stepMarks = ""
+        } else {
+            list.removeLast()
+            moreSessions += 1
+        }
+        sessions = list
+        return true
+    }
+
     func json(beat: Int) -> [String: Any] {
         var json: [String: Any] = [
             "phase": phase, "headline": headline, "detail": detail, "project": project,
             "stepsDone": stepsDone, "stepsTotal": stepsTotal,
             "startedAt": startedAt, "finishedAfter": finishedAfter, "beat": beat,
-            "agent": agent.rawValue]
+            "agent": agent.rawValue,
+            // So the phone's app can say how long ago it heard from this Mac.
+            "sentAt": Int(Date().timeIntervalSince1970)]
         if !link.isEmpty { json["link"] = link }
+        if let sessions {
+            json["sessions"] = sessions.map(\.json)
+            if moreSessions > 0 { json["moreSessions"] = moreSessions }
+        }
+        return json
+    }
+}
+
+/// One session in the list the phone's app shows. The keys of `json` are short, because a push
+/// carries at most 4 KB — keep them in step with SessionSummary in ios/Shared.
+struct PhoneSession: Equatable {
+    /// The end of the session's id: enough to tell this Mac's sessions apart.
+    var id: String
+    var agent: Agent
+    /// "thinking", "working", "waiting", "done" or "idle" (open, between turns).
+    var phase: String
+    /// The session's title, or its folder until it has one.
+    var name: String
+    /// The folder, when the name is a title.
+    var folder: String
+    var headline: String
+    var detail: String
+    var stepsDone: Int
+    var stepsTotal: Int
+    /// Unix seconds; 0 if unknown.
+    var startedAt: Int
+    var finishedAfter: Int
+    /// When the session took up its phase, in Unix seconds: how long it has waited for you, say.
+    var since: Int
+    /// The session on claude.ai, for a cloud session.
+    var link: String
+    /// Some of the plan, around the step in flight: where that stretch starts, each step's mark
+    /// (c done, i in progress, p to do) and title.
+    var firstStep: Int
+    var stepMarks: String
+    var stepTitles: [String]
+
+    /// At most this many steps of a plan go to the phone.
+    static let stepWindow = 6
+
+    init(_ s: Session) {
+        id = String(s.id.suffix(12))
+        agent = s.agent
+        switch s.phase {
+        case .idle: phase = "idle"
+        case .done: phase = "done"
+        case .thinking: phase = "thinking"
+        case .working: phase = "working"
+        case .waiting: phase = "waiting"
+        }
+        name = String(s.name.prefix(40))
+        folder = s.title.isEmpty ? "" : String(s.project.prefix(30))
+        headline = String(s.headline.prefix(60))
+        detail = String(s.subline.prefix(60))
+        stepsDone = s.completed
+        stepsTotal = s.total
+        startedAt = Int(s.turnStart?.timeIntervalSince1970 ?? 0)
+        if let start = s.turnStart, let end = s.turnEnd {
+            finishedAfter = Int(end.timeIntervalSince(start).rounded())
+        } else {
+            finishedAfter = 0
+        }
+        since = Int(s.phaseSince.timeIntervalSince1970)
+        link = s.agent == .claude ? SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? "" : ""
+
+        // The step before the one in flight, that one, and what comes next.
+        let steps = s.steps
+        let focus = s.currentIndex ?? steps.firstIndex { $0.status == .pending } ?? steps.count - 1
+        firstStep = max(0, min(focus - 1, steps.count - Self.stepWindow))
+        let shown = steps.dropFirst(firstStep).prefix(Self.stepWindow)
+        stepMarks = String(shown.map { step -> Character in
+            switch step.status {
+            case .completed: return "c"
+            case .inProgress: return "i"
+            case .pending: return "p"
+            }
+        })
+        stepTitles = shown.map { String($0.title.prefix(40)) }
+    }
+
+    /// The sessions to list on the phone, most pressing first: those mid-turn or just finished,
+    /// then the quiet ones, most recently busy first.
+    @MainActor
+    static func digest(of store: SessionStore, limit: Int = 8) -> (listed: [PhoneSession], more: Int) {
+        let quiet = store.sessions.values.filter { $0.phase == .idle }.sorted { $0.updatedAt > $1.updatedAt }
+        let all = store.ordered + quiet
+        return (all.prefix(limit).map(PhoneSession.init), max(0, all.count - limit))
+    }
+
+    var json: [String: Any] {
+        var json: [String: Any] = [
+            "id": id, "a": agent.rawValue, "p": phase, "n": name, "h": headline, "d": detail,
+            "t0": startedAt, "ps": since]
+        if !folder.isEmpty { json["f"] = folder }
+        if stepsTotal > 0 {
+            json["sd"] = stepsDone
+            json["st"] = stepsTotal
+        }
+        if finishedAfter > 0 { json["tf"] = finishedAfter }
+        if !link.isEmpty { json["l"] = link }
+        if !stepTitles.isEmpty {
+            json["so"] = firstStep
+            json["sk"] = stepMarks
+            json["sn"] = stepTitles
+        }
         return json
     }
 }
@@ -92,6 +228,10 @@ struct PhoneState: Equatable {
 ///
 /// iOS ends an activity after eight hours. A resting one is started afresh before then, but
 /// only while someone is at the Mac, because a start lights up the phone.
+///
+/// Each push also lists every session open on this Mac, which the phone's app reads from its
+/// own Live Activity to show them all. Nothing comes back from the phone, so the list can only
+/// be looked at there.
 ///
 /// Apple's push service turns updates away ("too many requests") when they come every second
 /// or two, as an agent's tool calls do, and also after an hour of one every twelve seconds. So
@@ -138,6 +278,8 @@ final class PhoneBridge {
     }
     /// A new step, or getting back to work after waiting for you, goes out at most this often.
     static let stepInterval: TimeInterval = 4
+    /// News from the other sessions, listed in the phone's app, goes out at most this often.
+    static let listInterval: TimeInterval = 10
     /// How long "Done" stays in the island before the figure goes back to resting (or the activity ends).
     static let lingerAfterDone: TimeInterval = 120
     /// iOS ends an activity after eight hours; start a fresh one before that.
@@ -305,7 +447,7 @@ final class PhoneBridge {
         if let s = session, s.isActive {
             finishWork?.cancel()
             finishWork = nil
-            let state = PhoneState(s)
+            let state = phoneState(s)
             if following {
                 if Date().timeIntervalSince(liveSince) > Self.maxLifetime {
                     start(state)  // afresh, before iOS ends this one
@@ -331,7 +473,7 @@ final class PhoneBridge {
             startWork = nil
             if following {
                 if let s = session, s.phase == .done {
-                    push(PhoneState(s))
+                    push(phoneState(s))
                     if finishWork == nil { scheduleFinish(after: Self.lingerAfterDone) }
                 } else if finishWork == nil {
                     finish()
@@ -344,18 +486,32 @@ final class PhoneBridge {
 
     private func startIfStillBusy() {
         guard !live || resting, let s = store.steady, s.isActive else { return }
-        start(PhoneState(s))
+        start(phoneState(s))
     }
 
     /// What the phone should show right now, if anything.
     private var picture: PhoneState? {
         if resting { return restingState }
         guard let s = store.steady, s.phase != .idle else { return nil }
-        return PhoneState(s)
+        return phoneState(s)
     }
 
     private var restingState: PhoneState {
-        .resting(store.figure ?? store.lastUsed, on: Self.machine)
+        listingSessions(.resting(store.figure ?? store.lastUsed, on: Self.machine))
+    }
+
+    /// The island's session, as the phone shows it.
+    private func phoneState(_ s: Session) -> PhoneState {
+        listingSessions(PhoneState(s))
+    }
+
+    /// `state`, with every session open on this Mac listed alongside for the phone's app.
+    private func listingSessions(_ state: PhoneState) -> PhoneState {
+        var state = state
+        let digest = PhoneSession.digest(of: store)
+        state.sessions = digest.listed
+        state.moreSessions = digest.more
+        return state
     }
 
     /// A turn worth following: a fresh activity for it, in place of whatever the phone showed.
@@ -459,7 +615,8 @@ final class PhoneBridge {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 15 * 60
     }
 
-    /// "Needs you" and "done" go out at once; a new step in a few seconds; a new tool-call label waits its turn.
+    /// "Needs you" and "done" go out at once; a new step in a few seconds, and news from the other
+    /// sessions a few more; a new tool-call label waits its turn.
     private func push(_ state: PhoneState) {
         guard state != sent else { return }
         var wait: TimeInterval = 0
@@ -470,6 +627,9 @@ final class PhoneBridge {
             } else if state.stepsDone != sent.stepsDone || state.stepsTotal != sent.stepsTotal
                         || sent.phase == "waiting" || sent.phase == "done" {
                 wait = Self.stepInterval - since
+            } else if state.milestones != sent.milestones {
+                // Another session has moved on. (One that needs you takes the island, so that goes at once.)
+                wait = Self.listInterval - since
             } else {
                 // Thinking and working take turns with every tool call: not news.
                 wait = routineInterval - since
@@ -495,7 +655,9 @@ final class PhoneBridge {
     private func flush() {
         guard live, let state = picture, state != sent else { return }
         let alert = alert(for: state)
-        let news = alert != nil || sent.map { state.stepsDone != $0.stepsDone || state.stepsTotal != $0.stepsTotal } ?? false
+        let news = alert != nil || sent.map {
+            state.stepsDone != $0.stepsDone || state.stepsTotal != $0.stepsTotal || state.milestones != $0.milestones
+        } ?? false
         send(state, priority: news ? 10 : 5, alert: alert)
     }
 
@@ -539,8 +701,20 @@ final class PhoneBridge {
     private func endBody() -> Data? {
         let last = sent ?? PhoneState(phase: "done", headline: "Done", detail: "", project: "")
         let now = Date().timeIntervalSince1970
-        let aps: [String: Any] = ["timestamp": Int(now), "event": "end", "content-state": last.json(beat: beat), "dismissal-date": Int(now)]
-        return try? JSONSerialization.data(withJSONObject: ["aps": aps])
+        return payload(last) { ["timestamp": Int(now), "event": "end", "content-state": $0.json(beat: beat), "dismissal-date": Int(now)] }
+    }
+
+    /// Apple's push service turns away anything bigger.
+    static let payloadLimit = 4096
+
+    /// The push for `state`, made to fit: the list of sessions loses detail, and then sessions,
+    /// until it does.
+    private func payload(_ state: PhoneState, aps: (PhoneState) -> [String: Any]) -> Data? {
+        var state = state
+        while true {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["aps": aps(state)]) else { return nil }
+            if data.count <= Self.payloadLimit || !state.shed() { return data }
+        }
     }
 
     // MARK: Payloads
@@ -551,15 +725,18 @@ final class PhoneBridge {
         sent = state
         lastSend = Date()
         let now = Date().timeIntervalSince1970
-        var aps: [String: Any] = [
-            "timestamp": Int(now), "event": "update",
-            "content-state": state.json(beat: beat),
-        ]
-        // If updates stop arriving mid-turn (Mac asleep, phone offline), the activity says so.
-        // Resting, there's nothing to wait for.
-        if !state.isResting { aps["stale-date"] = Int(now + 20 * 60) }
-        if let alert { aps["alert"] = alert }
-        guard let body = try? JSONSerialization.data(withJSONObject: ["aps": aps]) else { return }
+        let beat = beat
+        guard let body = payload(state, aps: { state in
+            var aps: [String: Any] = [
+                "timestamp": Int(now), "event": "update",
+                "content-state": state.json(beat: beat),
+            ]
+            // If updates stop arriving mid-turn (Mac asleep, phone offline), the activity says so.
+            // Resting, there's nothing to wait for.
+            if !state.isResting { aps["stale-date"] = Int(now + 20 * 60) }
+            if let alert { aps["alert"] = alert }
+            return aps
+        }) else { return }
         let title = alert?["title"] as? String
         Task {
             do {
@@ -588,16 +765,19 @@ final class PhoneBridge {
         let now = Date().timeIntervalSince1970
         var alert: [String: Any] = ["title": title, "body": text]
         if sound { alert["sound"] = "default" }
-        var aps: [String: Any] = [
-            "timestamp": Int(now), "event": "start",
-            "content-state": state.json(beat: beat),
-            "attributes-type": "ClawdActivityAttributes",
-            "attributes": ["machine": Self.machine],
-            "input-push-channel": pairing?.channel ?? "",
-            "alert": alert,
-        ]
-        if !state.isResting { aps["stale-date"] = Int(now + 20 * 60) }
-        return (try? JSONSerialization.data(withJSONObject: ["aps": aps])) ?? Data()
+        let beat = beat, channel = pairing?.channel ?? ""
+        return payload(state) { state in
+            var aps: [String: Any] = [
+                "timestamp": Int(now), "event": "start",
+                "content-state": state.json(beat: beat),
+                "attributes-type": "ClawdActivityAttributes",
+                "attributes": ["machine": Self.machine],
+                "input-push-channel": channel,
+                "alert": alert,
+            ]
+            if !state.isResting { aps["stale-date"] = Int(now + 20 * 60) }
+            return aps
+        } ?? Data()
     }
 
     private static var machine: String { Host.current().localizedName ?? "your Mac" }
