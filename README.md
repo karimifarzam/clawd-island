@@ -82,10 +82,12 @@ It removes the login item, the app, the hooks (from Claude Code, Codex and Antig
 
 Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wherever you are, as long as the Mac is awake and online.
 
-- He appears once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
+- Between turns he rests in the phone's island, asleep, with nothing on the right, just as on the Mac. It's Clawd to begin with, and afterwards the figure of whichever agent was at work last. **Tap** him then to open Claude Code on claude.ai. He rests on the Lock Screen too; to have him leave between turns instead, switch off **Keep Clawd on iPhone Between Turns** in the island's right-click menu.
+- He comes to life once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
 - "Needs you" and "Done" light up the phone with a sound, and say whose session it is ("Codex needs you", "Antigravity is done").
 - Codex and Antigravity sessions show figures of their own: Gemini's sparkle for Antigravity, and for Codex a small terminal, because your pet's picture can't travel in a push.
-- He leaves two minutes after the turn finishes.
+- Two minutes after the turn finishes, he goes back to resting.
+- iOS ends a Live Activity after eight hours. The Mac starts him afresh before then, but only while you're using it, because a start lights up the phone: after a night away he's back when you are.
 - **Tap** him to go to the session. A cloud session opens on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. A session on your Mac can't be opened from the phone, so the tap opens Claude Code on claude.ai instead, where the session is listed if Remote Control is on for it. (A tap can only open the Clawd Island app, which passes the link straight on.)
 - A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
 
@@ -102,7 +104,9 @@ Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wh
 4. **Broadcast.** Back on developer.apple.com → Identifiers → your app → Push Notifications, tick **Broadcast Capability** and save.
 5. **Pair.** In the iPhone app tap **Copy pairing code**. On the Mac, right-click Clawd and choose **Pair iPhone from Clipboard**. Universal Clipboard carries the code across if both devices use the same Apple ID; otherwise send it to the Mac any way you like and copy it there.
 
-Clawd appears on the phone for a few seconds to confirm. After that, the island's right-click menu has **Send Test to iPhone** and a **Show on iPhone** switch.
+Clawd appears on the phone for a few seconds to confirm, then settles down to rest there. After that, the island's right-click menu has **Send Test to iPhone** and switches for **Show on iPhone** and **Keep Clawd on iPhone Between Turns**.
+
+**Updating from an earlier version:** after installing the new iPhone app, pair again (**Pair Again from Clipboard**). Its pairing code tells the Mac that it can show Clawd resting; until then the Mac keeps to the old way, where he leaves between turns.
 
 ### How the iPhone part works
 
@@ -211,6 +215,7 @@ defaults write local.clawd.island overhang 2
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
 - On iPhone, a tap opens only cloud sessions themselves. For a session on your Mac it opens Claude Code on claude.ai, and the session is there only if Remote Control is on for it.
 - On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.
+- On iPhone, the resting figure can only open Claude Code: Codex and Antigravity have nowhere to go on the phone.
 - This is an overlay window, not a real Live Activity: the macOS 27.2 SDK does not offer ActivityKit to Mac apps.
 
 ## Not affiliated with Anthropic
