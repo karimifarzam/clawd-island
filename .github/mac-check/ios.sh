@@ -32,10 +32,15 @@ BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist
 sleep 5
 
 shoot() { xcrun simctl io "$UDID" screenshot "$OUT/$1.png" > /dev/null 2>&1 || echo "no screenshot $1"; }
+# Settings, which the app is left for, takes half a minute to open the first time: open it once now.
+xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
+sleep 20
+shoot "warm"
 xcrun simctl launch "$UDID" "$BUNDLE" -playPreview
 T0=$(date +%s)
 sleep 1
 shoot "app"
 xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null   # leave the app: the island shows the activity
 # Named by seconds since the preview started: 2 thinking, then working, needs you, working, done, resting from 19, gone at 24.
+echo "Left the app after $(( $(date +%s) - T0 ))s"
 while [ $(( $(date +%s) - T0 )) -lt 34 ]; do shoot "t$(printf %02d $(( $(date +%s) - T0 )))"; done
