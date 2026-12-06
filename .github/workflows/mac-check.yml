@@ -1,0 +1,20 @@
+# Temporary: builds the app on a real Mac, runs it, and photographs it.
+name: Mac check
+on:
+  push:
+    branches: [claude/determined-hopper-wk29vf]
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./build.sh
+      - name: Run and look
+        run: .github/mac-check/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-check
+          path: mac-check-out
