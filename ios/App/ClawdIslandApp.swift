@@ -50,10 +50,17 @@ struct ContentView: View {
         }
         .background(Palette.paper.ignoresSafeArea())
         .foregroundStyle(Palette.ink)
+        #if DEBUG
         .task {
-            // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`.
+            // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`, or
+            // `… -previewStill resting -previewAgent codex` for one still that stays put.
+            let defaults = UserDefaults.standard
             if ProcessInfo.processInfo.arguments.contains("-playPreview") { pairing.runPreview() }
+            if let phase = defaults.string(forKey: "previewStill") {
+                await pairing.showStill(phase, agent: defaults.string(forKey: "previewAgent") ?? "claude")
+            }
         }
+        #endif
     }
 
     private var header: some View {

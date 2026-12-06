@@ -36,11 +36,16 @@ shoot() { xcrun simctl io "$UDID" screenshot "$OUT/$1.png" > /dev/null 2>&1 || e
 xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
 sleep 20
 shoot "warm"
-xcrun simctl launch "$UDID" "$BUNDLE" -playPreview
-T0=$(date +%s)
-sleep 1
-shoot "app"
-xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null   # leave the app: the island shows the activity
-# Named by seconds since the preview started: 2 thinking, then working, needs you, working, done, resting from 19, gone at 24.
-echo "Left the app after $(( $(date +%s) - T0 ))s"
-while [ $(( $(date +%s) - T0 )) -lt 34 ]; do shoot "t$(printf %02d $(( $(date +%s) - T0 )))"; done
+# One still at a time: the app shows it, then is left for Settings so the island shows it.
+still() {  # name, phase, agent
+    xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE" -previewStill "$2" -previewAgent "$3" > /dev/null
+    sleep 4
+    xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
+    sleep 4
+    shoot "$1"
+}
+still 1-claude-working working claude
+still 2-claude-resting resting claude
+still 3-codex-resting resting codex
+still 4-antigravity-resting resting antigravity
+still 5-antigravity-working working antigravity

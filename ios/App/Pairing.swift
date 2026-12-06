@@ -141,6 +141,29 @@ final class Pairing: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// One still of the activity, in place of any shown before, for screenshots. It stays until
+    /// the next one: nothing has to keep running in the background.
+    func showStill(_ phase: String, agent: String) async {
+        for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == "Still" {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+        let resting = phase == "resting"
+        let state = ClawdActivityAttributes.ContentState(
+            phase: phase, headline: resting ? "All quiet" : "Fix the date parser",
+            detail: resting ? "Tap to open Claude Code" : "Editing DateParser.swift",
+            project: resting ? "Your Mac" : "my-app", stepsDone: resting ? 0 : 1, stepsTotal: resting ? 0 : 3,
+            startedAt: resting ? 0 : Date().timeIntervalSince1970 - 42, finishedAfter: 0, beat: 1,
+            link: "https://claude.ai/code", agent: agent)
+        do {
+            _ = try Activity.request(attributes: ClawdActivityAttributes(machine: "Still"),
+                                     content: .init(state: state, staleDate: nil), pushType: nil)
+        } catch {
+            previewProblem = error.localizedDescription
+        }
+    }
+    #endif
+
     private func releasePreviewTime() {
         guard previewTime != .invalid else { return }
         UIApplication.shared.endBackgroundTask(previewTime)
