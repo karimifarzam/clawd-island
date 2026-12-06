@@ -172,7 +172,7 @@ private struct Tally: View {
         let busy = sessions.filter(\.isBusy).count
         let done = sessions.filter(\.isDone).count
         let idle = sessions.filter(\.isIdle).count
-        HStack(spacing: 8) {
+        Flow(spacing: 8) {
             if waiting > 0 { chip("\(waiting) need\(waiting == 1 ? "s" : "") you", Palette.amber) }
             if busy > 0 { chip("\(busy) working", Palette.clawd) }
             if done > 0 { chip("\(done) done", Palette.green) }
@@ -188,6 +188,50 @@ private struct Tally: View {
         .padding(.horizontal, 11)
         .frame(height: 30)
         .background(Capsule().fill(Palette.ink.opacity(0.05)))
+        .fixedSize()
+    }
+}
+
+/// Its children in rows, each at its own size, starting a new row when one is full.
+private struct Flow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(of: subviews, across: proposal.width ?? .infinity)
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(of: subviews, across: bounds.width) {
+            var x = bounds.minX
+            for i in row.members {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private func rows(of subviews: Subviews, across width: CGFloat) -> [(members: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(members: [Int], width: CGFloat, height: CGFloat)] = []
+        var members: [Int] = [], x: CGFloat = 0, height: CGFloat = 0
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            if !members.isEmpty && x + spacing + size.width > width {
+                rows.append((members, x, height))
+                members = []
+                x = 0
+                height = 0
+            }
+            x += (members.isEmpty ? 0 : spacing) + size.width
+            height = max(height, size.height)
+            members.append(i)
+        }
+        if !members.isEmpty { rows.append((members, x, height)) }
+        return rows
     }
 }
 
@@ -215,7 +259,8 @@ struct SessionCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(session.name.isEmpty ? session.who.name : session.name)
                             .font(.system(size: 17, weight: .semibold))
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         PhaseTag(session: session)
                     }

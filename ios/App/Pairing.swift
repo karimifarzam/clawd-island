@@ -145,7 +145,7 @@ final class Pairing: ObservableObject {
     #if DEBUG
     /// One still of the activity, in place of any shown before, for screenshots. It stays until
     /// the next one: nothing has to keep running in the background.
-    func showStill(_ phase: String, agent: String) async {
+    func showStill(_ phase: String, agent: String, sessions: Bool = true) async {
         for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == "Still" {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
@@ -157,7 +157,7 @@ final class Pairing: ObservableObject {
             project: resting ? "Your Mac" : "my-app", stepsDone: resting ? 0 : 1, stepsTotal: resting ? 0 : 3,
             startedAt: resting ? 0 : now - 42, finishedAfter: 0, beat: 1,
             link: "https://claude.ai/code", agent: agent,
-            sessions: Self.sampleSessions(now: now), sentAt: now - 6)
+            sessions: sessions ? Self.sampleSessions(now: now) : nil, sentAt: now - 6)
         do {
             _ = try Activity.request(attributes: ClawdActivityAttributes(machine: "Still"),
                                      content: .init(state: state, staleDate: nil), pushType: nil)

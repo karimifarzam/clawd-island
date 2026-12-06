@@ -86,11 +86,13 @@ struct ContentView: View {
             #if DEBUG
             .task {
                 // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`, or
-                // `… -previewStill resting -previewAgent codex` for one still that stays put.
+                // `… -previewStill resting -previewAgent codex` for one still that stays put, with five
+                // sample sessions for the list unless `-previewSessions NO`.
                 let defaults = UserDefaults.standard
                 if ProcessInfo.processInfo.arguments.contains("-playPreview") { pairing.runPreview() }
                 if let phase = defaults.string(forKey: "previewStill") {
-                    await pairing.showStill(phase, agent: defaults.string(forKey: "previewAgent") ?? "claude")
+                    await pairing.showStill(phase, agent: defaults.string(forKey: "previewAgent") ?? "claude",
+                                            sessions: defaults.object(forKey: "previewSessions") as? Bool ?? true)
                 }
                 // `-previewScrollToEnd YES` shows the bottom of the list.
                 if defaults.bool(forKey: "previewScrollToEnd") {
