@@ -23,6 +23,8 @@ final class Pairing: ObservableObject {
 
     private var preview: Activity<ClawdActivityAttributes>?
     private static let previewName = "Preview"
+    /// Background time asked of iOS so the preview carries on once you've left the app to watch it.
+    private var previewTime = UIBackgroundTaskIdentifier.invalid
 
     init() {
         // A preview that was cut short (the app was closed mid-way) would otherwise linger for hours.
@@ -82,11 +84,15 @@ final class Pairing: ObservableObject {
     /// Runs a short pretend session in the island, driven from the app itself, so you can
     /// see how Clawd (or, on the next plays, Codex's and Antigravity's figures) looks without
     /// the Mac, ending with the figure resting as it does between turns. Leave the app (swipe
-    /// up) to watch the island.
+    /// up) to watch the island: the app asks iOS for the half-minute or so it is allowed to keep
+    /// running in the background, and the preview fits in it.
     func runPreview() {
         guard !previewing, activitiesEnabled else { return }
         previewing = true
         previewProblem = nil
+        previewTime = UIApplication.shared.beginBackgroundTask(withName: "Preview") { [weak self] in
+            MainActor.assumeIsolated { self?.releasePreviewTime() }
+        }
         let start = Date().timeIntervalSince1970
         let agent = previewAgent
         switch agent {
@@ -99,18 +105,21 @@ final class Pairing: ObservableObject {
                   stepsDone: done, stepsTotal: 3, startedAt: start, finishedAfter: took, beat: beat, agent: agent.rawValue)
         }
         let script: [(seconds: Double, state: ClawdActivityAttributes.ContentState)] = [
-            (4, state("working", "Reproduce the failing test", "Running the test suite", done: 0, beat: 1)),
-            (4, state("working", "Fix the date parser", "Editing DateParser.swift", done: 1, beat: 2)),
-            (5, state("waiting", "Needs your permission", "Run the full test suite", done: 1, beat: 3)),
-            (4, state("working", "Run the full suite", "Running the test suite", done: 2, beat: 4)),
-            (6, state("done", "Done", "Finished in 23s · 9 tool calls", done: 3, beat: 5, took: 23)),
-            (8, ClawdActivityAttributes.ContentState(phase: "resting", headline: "All quiet", detail: "Tap to open Claude Code", project: "Your Mac",
+            (3, state("working", "Reproduce the failing test", "Running the test suite", done: 0, beat: 1)),
+            (3, state("working", "Fix the date parser", "Editing DateParser.swift", done: 1, beat: 2)),
+            (4, state("waiting", "Needs your permission", "Run the full test suite", done: 1, beat: 3)),
+            (3, state("working", "Run the full suite", "Running the test suite", done: 2, beat: 4)),
+            (4, state("done", "Done", "Finished in 17s · 9 tool calls", done: 3, beat: 5, took: 17)),
+            (5, ClawdActivityAttributes.ContentState(phase: "resting", headline: "All quiet", detail: "Tap to open Claude Code", project: "Your Mac",
                                                      stepsDone: 0, stepsTotal: 0, startedAt: 0, finishedAfter: 0, beat: 6,
                                                      link: "https://claude.ai/code", agent: agent.rawValue)),
         ]
 
         Task {
-            defer { previewing = false }
+            defer {
+                previewing = false
+                releasePreviewTime()
+            }
             do {
                 let first = state("thinking", "Thinking…", "my-app", done: 0, beat: 0)
                 let activity = try Activity.request(
@@ -118,7 +127,7 @@ final class Pairing: ObservableObject {
                     content: .init(state: first, staleDate: nil),
                     pushType: nil)
                 preview = activity
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(2))
                 for step in script {
                     await activity.update(.init(state: step.state, staleDate: nil))
                     try? await Task.sleep(for: .seconds(step.seconds))
@@ -130,5 +139,11 @@ final class Pairing: ObservableObject {
             }
             preview = nil
         }
+    }
+
+    private func releasePreviewTime() {
+        guard previewTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(previewTime)
+        previewTime = .invalid
     }
 }

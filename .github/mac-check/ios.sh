@@ -33,7 +33,9 @@ sleep 5
 
 shoot() { xcrun simctl io "$UDID" screenshot "$OUT/$1.png" > /dev/null 2>&1 || echo "no screenshot $1"; }
 xcrun simctl launch "$UDID" "$BUNDLE" -playPreview
-sleep 2
+T0=$(date +%s)
+sleep 1
 shoot "app"
 xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null   # leave the app: the island shows the activity
-for i in $(seq -w 1 38); do shoot "t$i"; sleep 1; done
+# Named by seconds since the preview started: 2 thinking, then working, needs you, working, done, resting from 19, gone at 24.
+while [ $(( $(date +%s) - T0 )) -lt 34 ]; do shoot "t$(printf %02d $(( $(date +%s) - T0 )))"; done

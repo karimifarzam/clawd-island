@@ -118,7 +118,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("See it first")
                 .font(.system(size: 22, weight: .semibold))
-            Text("Plays a half-minute pretend session, ending with the figure at rest. Start it, then swipe up to the Home Screen to watch the island. Each play shows the next agent’s figure: \(pairing.previewAgent.name) is up next.")
+            Text("Plays a 25-second pretend session, ending with the figure at rest. Start it, then swipe up to the Home Screen to watch the island. Each play shows the next agent’s figure: \(pairing.previewAgent.name) is up next.")
                 .font(.system(size: 16))
                 .foregroundStyle(Palette.graphite)
                 .fixedSize(horizontal: false, vertical: true)
