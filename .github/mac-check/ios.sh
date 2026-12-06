@@ -46,10 +46,22 @@ shoot 1-sessions
 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE" -previewStill waiting -previewAgent codex -previewScrollToEnd YES > /dev/null
 sleep 8
 shoot 2-sessions-end
-# The island, from the Home Screen.
-xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
-sleep 4
-shoot 3-island
+# The island, from Settings: without the list and with it, a few seconds apart.
+island() {  # name, sessions
+    xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE" -previewStill working -previewAgent claude -previewSessions "$2" > /dev/null
+    sleep 5
+    xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
+    sleep 3
+    shoot "$1-a"
+    sleep 5
+    shoot "$1-b"
+}
+island 3-island-alone NO
+island 3-island-with-list YES
+xcrun simctl spawn "$UDID" log show --last 4m --style compact \
+    --predicate 'process CONTAINS[c] "widget" OR process CONTAINS[c] "chrono" OR process CONTAINS[c] "liveactivit" OR subsystem CONTAINS[c] "activitykit"' \
+    > "$OUT/activity.log" 2>&1 || true
+grep -iE "error|fail|exceed|decode|too large|crash" "$OUT/activity.log" | tail -40 || true
 # Opened again with no arguments: the list is read from the activity (and the saved copy).
 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE" > /dev/null
 sleep 6
