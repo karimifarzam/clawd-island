@@ -185,11 +185,12 @@ To see exactly what each agent sends (to work out why one doesn't show up, say),
 defaults write local.clawd.island eventLog ~/clawd-events.log
 ```
 
-If the pill doesn't line up with your island, nudge it and restart the app:
+If the pill doesn't line up with your island, nudge it and restart the app. `overhang` is how far the pill hangs below the menu bar to cover the bottom of the camera's housing:
 
 ```bash
 defaults write local.clawd.island topInset 8
 defaults write local.clawd.island pillHeight 40
+defaults write local.clawd.island overhang 2
 ```
 
 ## Other Macs

@@ -17,6 +17,9 @@ struct IslandMetrics: Equatable {
     var cutoutWidth: CGFloat = 0
     var topInset: CGFloat = 6
     var pillHeight: CGFloat = 34
+    /// How far the pill hangs below the band while it is the one around the camera, so the
+    /// lower edge of the camera's housing stays covered.
+    var overhang: CGFloat = 0
     /// Menu-bar pills are smaller than the island; everything in them is drawn at this scale.
     var scale: CGFloat = 1
     var hasIsland = false
@@ -26,7 +29,9 @@ struct IslandMetrics: Equatable {
     ///
     /// The system's own Live Activity pill measures 40pt tall inside a 47.5pt band and ends
     /// flush with the band's bottom; Clawd's pill uses the same proportions so the two line up.
-    /// `defaults write local.clawd.island topInset 8` (or `pillHeight`) nudges the fit.
+    /// The camera's housing reaches a little below the band, though, so around the camera
+    /// Clawd's pill hangs 2pt lower than that.
+    /// `defaults write local.clawd.island topInset 8` (or `pillHeight`, or `overhang`) nudges the fit.
     static func island(on screen: NSScreen) -> IslandMetrics {
         let defaults = UserDefaults.standard
         func override(_ key: String) -> CGFloat? {
@@ -44,6 +49,7 @@ struct IslandMetrics: Equatable {
         m.cutoutWidth = right - left
         m.pillHeight = override("pillHeight") ?? max(28, (band * 0.842 * 2).rounded() / 2)
         m.topInset = override("topInset") ?? max(0, band - m.pillHeight)
+        m.overhang = max(0, override("overhang") ?? (band * 0.042 * 2).rounded() / 2)
         m.hasIsland = true
         return m
     }

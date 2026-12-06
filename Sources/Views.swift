@@ -35,12 +35,14 @@ struct PillView: View {
         let layout: BandRow.Layout = compact
             ? (inMenuBar || model.placement == .beside ? .beside : .inside)
             : (inMenuBar ? .openTrailing : .open)
+        // A bubble beside the system's island keeps the system's height; over the camera the pill hangs lower.
+        let bandHeight = metrics.pillHeight + (layout == .beside ? 0 : metrics.overhang)
 
         VStack(spacing: 0) {
             BandRow(session: session, agent: model.figure ?? .claude, mood: model.mood, layout: layout, gap: model.reservedWidth,
                     scale: metrics.scale, showsCount: !inMenuBar,
                     banner: compact ? model.banner : nil, bannerWidth: model.bannerWidth)
-                .frame(height: metrics.pillHeight)
+                .frame(height: bandHeight)
                 .padding(.top, compact ? 0 : lift)
                 .opacity(model.blinking ? 0.1 : 1)
                 .animation(.easeInOut(duration: 0.16), value: model.blinking)
@@ -51,7 +53,7 @@ struct PillView: View {
         }
         .frame(width: model.pillWidth)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: compact ? metrics.pillHeight / 2 : (inMenuBar ? 20 : 28), style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: compact ? bandHeight / 2 : (inMenuBar ? 20 : 28), style: .continuous))
         .shadow(color: .black.opacity(compact ? 0 : 0.35), radius: compact ? 0 : 16, y: compact ? 0 : 8)
         .contentShape(Rectangle())
         .onTapGesture {
