@@ -21,13 +21,13 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 ## What it does
 
 - **Shows whose session it is.** Clawd for Claude Code, your own pet for Codex, and Gemini's sparkle for Antigravity. Each acts out the same moods, and the spinner, progress ring and step list take that agent's colour. See [Codex and Antigravity](#codex-and-antigravity).
-- **Keeps out of sight** while no session is open. With sessions open but none working, the figure of whichever was busy last sleeps in the island.
+- **Rests in the island** while nothing is going on, with nothing to its right until there is news. It's Clawd to begin with; after that, the figure of whichever agent was at work last (your Codex pet, Gemini's sparkle), remembered across restarts.
 - **Marches** while Claude works, next to a dot spinner — or, when Claude has a plan or todo list, a progress ring with the step count.
 - **Waves** beside an amber "!" when Claude needs your permission or has a question.
 - **Jumps** beside a green check when a turn finishes, with how long it took.
 - **Opens itself** for a few seconds when there is news: a new step, a permission request, a finished turn.
 - **Hover** it for the current activity, the full step list and your other live sessions. **Right-click** for the menu (including Quit).
-- **Click** it to go to the session it is showing: in the Claude desktop app if the session runs there or in Claude's cloud (on claude.ai if you don't have the desktop app), otherwise the terminal it was started from.
+- **Click** it to go to the session it is showing: in the Claude desktop app if the session runs there or in Claude's cloud (on claude.ai if you don't have the desktop app), otherwise the terminal it was started from. With nothing going on, a click opens Claude Code: its page in the desktop app, or claude.ai/code without it. If your Codex pet or Gemini's sparkle is the one resting there, a click opens Codex or Antigravity instead.
 - **Takes turns** when several sessions are running. Every eight seconds the island moves on to the next one, scrolls its name through, blinks, and shows its progress. A session that needs you always jumps the queue. To follow just one, click it in the opened panel's session list or pick it from the right-click menu.
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
 - **Adapts to other displays.** On a display without an island, such as a Studio Display, Clawd sits in the menu bar to the left of your icons, which is where macOS puts its own Live Activities there.
@@ -173,10 +173,10 @@ The Mac app is about 3,500 lines of Swift in [`Sources/`](Sources), plus the for
 
 ## Tuning
 
-To keep Clawd napping in the island even with no session open, as he used to, and restart the app:
+To keep the island out of sight until a session opens, as it used to be, and restart the app:
 
 ```bash
-defaults write local.clawd.island alwaysShow -bool true
+defaults write local.clawd.island alwaysShow -bool false
 ```
 
 To see exactly what each agent sends (to work out why one doesn't show up, say), record every event as it arrives, and restart the app. The file holds your prompts and tool calls, so delete it when you're done, and turn the log off again with `defaults delete local.clawd.island eventLog`:

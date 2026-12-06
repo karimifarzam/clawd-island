@@ -40,14 +40,14 @@ struct PillView: View {
 
         VStack(spacing: 0) {
             BandRow(session: session, agent: model.figure ?? .claude, mood: model.mood, layout: layout, gap: model.reservedWidth,
-                    scale: metrics.scale, showsCount: !inMenuBar,
+                    scale: metrics.scale, showsCount: !inMenuBar, showsStatus: model.showsStatus,
                     banner: compact ? model.banner : nil, bannerWidth: model.bannerWidth)
                 .frame(height: bandHeight)
                 .padding(.top, compact ? 0 : lift)
                 .opacity(model.blinking ? 0.1 : 1)
                 .animation(.easeInOut(duration: 0.16), value: model.blinking)
             if !compact {
-                ExpandedContent(store: model.store, primary: session, full: mode == .full)
+                ExpandedContent(store: model.store, primary: session, full: mode == .full, resting: model.figure ?? .claude)
                     .transition(.opacity)
             }
         }
@@ -57,13 +57,15 @@ struct PillView: View {
         .shadow(color: .black.opacity(compact ? 0 : 0.35), radius: compact ? 0 : 16, y: compact ? 0 : 8)
         .contentShape(Rectangle())
         .onTapGesture {
-            // A click goes to the session itself; with nothing running it just keeps the panel open.
-            if let session { model.store.open(session) } else { model.pinned.toggle() }
+            // A click goes to the session itself; with nothing going on, to Claude Code (or the
+            // app of whichever agent is resting there).
+            model.store.openShowing()
         }
         .offset(x: model.pillOffsetX, y: compact ? 0 : -lift)
-        // With no session open, the island keeps out of sight.
+        // Set to keep out of sight while no session is open, the island hides then.
         .opacity(model.isPresent ? 1 : 0)
         .animation(.easeInOut(duration: 0.3), value: model.isPresent)
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.showsStatus)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: mode)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.system)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: model.banner)
@@ -92,16 +94,22 @@ struct BandRow: View {
     let gap: CGFloat
     var scale: CGFloat = 1
     var showsCount = true
+    /// Whether the status glyph shows. At rest the figure is on its own: compact, it has no
+    /// right-hand side at all; opened, the glyph's place is kept but left empty.
+    var showsStatus = true
     /// A session name to scroll through between Clawd and the status glyph.
     var banner: String?
     var bannerWidth: CGFloat = 150
 
     static func glyphWidth(scale: CGFloat, counts: Bool) -> CGFloat { (counts ? 40 : 20) * scale }
-    static func bubbleWidth(scale: CGFloat, counts: Bool) -> CGFloat {
-        ((12 + 32 + 8 + 8) * scale).rounded() + glyphWidth(scale: scale, counts: counts)
+    static func bubbleWidth(scale: CGFloat, counts: Bool, status: Bool = true) -> CGFloat {
+        guard status else { return ((12 + 32 + 12) * scale).rounded() }
+        return ((12 + 32 + 8 + 8) * scale).rounded() + glyphWidth(scale: scale, counts: counts)
     }
+    /// The figure's wing, on the left of the camera.
+    static let wing: CGFloat = 12 + 32 + 8
     /// The two wings either side of the camera, without the gap between them.
-    static let wings: CGFloat = (12 + 32 + 8) * 2
+    static let wings: CGFloat = wing * 2
 
     var body: some View {
         let open = layout == .open || layout == .openTrailing
@@ -110,7 +118,9 @@ struct BandRow: View {
             .foregroundStyle(.white.opacity(0.55))
             .lineLimit(1)
         let sprite = FigureView(agent: agent, mood: mood).frame(width: 32 * scale, height: 24 * scale)
-        let glyph = TrailingIndicator(session: session, scale: scale, showsCount: showsCount)
+        let glyph = TrailingIndicator(session: session, scale: scale, showsCount: showsCount, visible: showsStatus)
+        // The figure alone in a bubble sits in the middle of it.
+        let alone = layout == .beside && !showsStatus
 
         if layout == .openTrailing {
             HStack(spacing: 0) {
@@ -132,7 +142,7 @@ struct BandRow: View {
                     sprite
                 }
                 .padding(.leading, open ? 20 : 12 * scale)
-                .padding(.trailing, 8 * scale)
+                .padding(.trailing, (alone ? 12 : 8) * scale)
                 .frame(maxWidth: open ? .infinity : nil, alignment: .trailing)
 
                 Color.clear.frame(width: layout == .beside ? 0 : gap)
@@ -144,16 +154,19 @@ struct BandRow: View {
                         .transition(.opacity)
                 }
 
-                HStack(spacing: 0) {
-                    glyph
-                    if open {
-                        Spacer(minLength: 6)
-                        ElapsedLabel(session: session).transition(.opacity)
+                if open || showsStatus {
+                    HStack(spacing: 0) {
+                        glyph
+                        if open {
+                            Spacer(minLength: 6)
+                            ElapsedLabel(session: session).transition(.opacity)
+                        }
                     }
+                    .padding(.leading, layout == .beside ? 0 : 8)
+                    .padding(.trailing, open ? 20 : (layout == .inside ? 4 : 8 * scale))
+                    .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
+                    .transition(.opacity)
                 }
-                .padding(.leading, layout == .beside ? 0 : 8)
-                .padding(.trailing, open ? 20 : (layout == .inside ? 4 : 8 * scale))
-                .frame(maxWidth: open ? .infinity : nil, alignment: .leading)
             }
         }
     }
@@ -165,10 +178,14 @@ struct TrailingIndicator: View {
     let session: Session?
     var scale: CGFloat = 1
     var showsCount = true
+    /// Hidden, it keeps its place but draws nothing.
+    var visible = true
 
     var body: some View {
         Group {
-            if let s = session {
+            if !visible {
+                Color.clear
+            } else if let s = session {
                 switch s.phase {
                 case .waiting:
                     AttentionBadge(scale: scale)
@@ -249,6 +266,8 @@ struct ExpandedContent: View {
     @ObservedObject var store: SessionStore
     let primary: Session?
     let full: Bool
+    /// Whose figure rests in the island while nothing is going on.
+    var resting: Agent = .claude
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -283,7 +302,7 @@ struct ExpandedContent: View {
                     Text("All quiet")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("Progress shows up here when Claude Code, Codex or Antigravity gets to work.")
+                    Text("Click to open \(resting.home). Progress shows up here when Claude Code, Codex or Antigravity gets to work.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.6))
                 }

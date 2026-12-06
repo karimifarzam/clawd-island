@@ -465,7 +465,7 @@ final class Displays: NSObject {
 
     private func layout() {
         let screens = NSScreen.screens
-        updateSlot(needed: screens.contains { !Self.hasIsland($0) }, visible: store.figure != nil || IslandModel.alwaysShow)
+        updateSlot(needed: screens.contains { !Self.hasIsland($0) }, visible: store.figure != nil)
         for screen in screens {
             guard let id = Self.id(of: screen), let controller = controllers[id] else { continue }
             if Self.hasIsland(screen) {
@@ -476,8 +476,9 @@ final class Displays: NSObject {
         }
     }
 
-    /// Adds or removes the blank menu bar item, and reads where macOS has put it. While no
-    /// session is open the item is hidden, so the menu bar doesn't keep an empty gap.
+    /// Adds or removes the blank menu bar item, and reads where macOS has put it. If the island
+    /// is set to keep out of sight while no session is open, the item is hidden then too, so the
+    /// menu bar doesn't keep an empty gap.
     private func updateSlot(needed: Bool, visible: Bool) {
         if needed, slot == nil {
             let item = NSStatusBar.system.statusItem(withLength: BandRow.bubbleWidth(scale: 0.75, counts: false))
@@ -500,6 +501,6 @@ final class Displays: NSObject {
 
     /// A click that reached the menu bar item itself rather than the pill drawn over it.
     @objc private func slotClicked() {
-        if let session = store.primary { store.open(session) }
+        store.openShowing()
     }
 }

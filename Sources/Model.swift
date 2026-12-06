@@ -16,6 +16,15 @@ enum Agent: String {
         case .antigravity: return "Antigravity"
         }
     }
+
+    /// Where a click on the resting island takes you when this agent's figure is in it.
+    var home: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
+        }
+    }
 }
 
 /// What a session is doing. Higher raw values win the island when several sessions are live.
@@ -210,11 +219,26 @@ final class SessionStore: ObservableObject {
         return ordered.first
     }
 
-    /// Whose figure the island shows: the session on show, or else whichever session was busy
-    /// last. Nil when no session is open at all, and the island then keeps out of sight.
+    /// The agent that was at work most recently, remembered across restarts. Its figure rests in
+    /// the island while nothing is going on: Clawd until another agent has been used.
+    private(set) var lastUsed = Agent(rawValue: UserDefaults.standard.string(forKey: "lastAgent") ?? "") ?? .claude
+
+    /// The island stays in place, its figure resting, while no session is open.
+    /// `defaults write local.clawd.island alwaysShow -bool false` keeps it out of sight until one opens.
+    static let alwaysShow = UserDefaults.standard.object(forKey: "alwaysShow") as? Bool ?? true
+
+    /// Whose figure the island shows: the session on show, or else the agent used last. Nil only
+    /// when no session is open and the island has been set to keep out of sight until one is.
     var figure: Agent? {
         if let s = primary { return s.agent }
-        return sessions.values.max { $0.updatedAt < $1.updatedAt }?.agent
+        if sessions.isEmpty && !Self.alwaysShow { return nil }
+        return lastUsed
+    }
+
+    private func noteUsed(_ agent: Agent) {
+        guard agent != lastUsed else { return }
+        lastUsed = agent
+        UserDefaults.standard.set(agent.rawValue, forKey: "lastAgent")
     }
 
     var mood: Mood {
@@ -402,6 +426,7 @@ final class SessionStore: ObservableObject {
         }
 
         sessions[sid] = s
+        if s.isActive { noteUsed(agent) }
         refocus()
         announceIfNeeded(old: old, new: s)
         // Claude names a session during its first turn, so look again when turns start and end.
@@ -776,6 +801,28 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// What a click does on the island as it stands: goes to the session on show, or, with nothing
+    /// going on, to the home of the agent resting there.
+    func openShowing() {
+        if let s = primary {
+            open(s)
+        } else {
+            openHome(of: figure ?? lastUsed)
+        }
+    }
+
+    /// Claude Code's own page: in the Claude desktop app, or on claude.ai without it. For Codex
+    /// and Antigravity, their app.
+    func openHome(of agent: Agent) {
+        let workspace = NSWorkspace.shared
+        if agent == .claude {
+            let app = URL(string: "claude://code")!, web = URL(string: PhoneState.claudeCodeLink)!
+            workspace.open(workspace.urlForApplication(toOpen: app) != nil ? app : web)
+        } else if let app = Self.application(for: agent) {
+            workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
     /// The Codex or Antigravity app, wherever it is installed.
     private static func application(for agent: Agent) -> URL? {
         let bundles: [String], names: [String]
@@ -882,7 +929,7 @@ final class SessionStore: ObservableObject {
         case "_Follow":
             followed = e["session"] as? String
         case "_Open":
-            if let s = primary { open(s) }
+            openShowing()
         case "_Quit":
             NSApp.terminate(nil)
         default:
@@ -944,13 +991,13 @@ final class IslandModel: ObservableObject {
     var primary: Session? { store.primary }
     var mood: Mood { store.mood }
 
-    /// `defaults write local.clawd.island alwaysShow -bool true` keeps Clawd napping in the
-    /// island even with no session open, as he used to.
-    static let alwaysShow = UserDefaults.standard.bool(forKey: "alwaysShow")
-
-    /// Whose figure to draw. Nil while no session is open: the island then keeps out of sight.
-    var figure: Agent? { store.figure ?? (Self.alwaysShow ? .claude : nil) }
+    /// Whose figure to draw. Nil only if the island has been set to keep out of sight while no session is open.
+    var figure: Agent? { store.figure }
     var isPresent: Bool { figure != nil }
+
+    /// The status glyph to the right of the figure shows only while something is going on. At
+    /// rest the figure is on its own.
+    var showsStatus: Bool { primary != nil }
 
     var mode: Mode {
         if hovering || pinned { return .full }
@@ -976,8 +1023,8 @@ final class IslandModel: ObservableObject {
 
     private var inMenuBar: Bool { metrics.style == .menuBar }
 
-    /// Width of the two-glyph bubble (Clawd and a status glyph) on this display.
-    var bubbleWidth: CGFloat { BandRow.bubbleWidth(scale: metrics.scale, counts: !inMenuBar) }
+    /// Width of the bubble on this display: the figure and, while something is going on, a status glyph.
+    var bubbleWidth: CGFloat { BandRow.bubbleWidth(scale: metrics.scale, counts: !inMenuBar, status: showsStatus) }
 
     /// Width of the name that scrolls through when the island turns to another session.
     var bannerWidth: CGFloat { inMenuBar ? 120 : 150 }
@@ -988,17 +1035,23 @@ final class IslandModel: ObservableObject {
         }
         let extra = banner == nil ? 0 : bannerWidth + 8
         if inMenuBar || placement == .beside { return bubbleWidth + extra }
-        return BandRow.wings + reservedWidth + extra
+        // At rest only the figure's wing, on the left of the camera.
+        return (showsStatus ? BandRow.wings : BandRow.wing) + reservedWidth + extra
     }
 
     /// Where the pill's centre sits relative to the island's centre (or, in a menu bar, its slot).
     var pillOffsetX: CGFloat {
         if inMenuBar {
-            return -(pillWidth - bubbleWidth) / 2  // grows leftwards, keeping its right edge in the slot
+            // The slot holds the whole bubble. Wider than that (open, or introducing a session),
+            // the pill grows leftwards, keeping its right edge in the slot. Narrower (the figure
+            // on its own), it keeps to the slot's left, where the figure stands in the whole bubble.
+            let slot = BandRow.bubbleWidth(scale: metrics.scale, counts: false)
+            return -abs(pillWidth - slot) / 2
         }
         guard mode == .compact else { return 0 }
         if placement == .beside { return -(system.left + Self.bubbleGap + pillWidth / 2) }
-        return (pillWidth - BandRow.wings - reservedWidth) / 2  // any extra goes to the right of the camera
+        // The left wing stays put beside the camera; anything else goes to its right.
+        return (pillWidth - BandRow.wings - reservedWidth) / 2
     }
 
     // MARK: Opening by itself
@@ -1052,7 +1105,7 @@ final class IslandModel: ObservableObject {
                 "top": metrics.screenFrame.maxY - metrics.topInset, "placement": "\(placement)",
                 "system": [system.left, system.right], "offsetX": pillOffsetX,
                 "showing": primary?.name ?? "", "followed": store.followed ?? "", "banner": banner ?? "",
-                "figure": figure?.rawValue ?? "", "present": isPresent,
+                "figure": figure?.rawValue ?? "", "present": isPresent, "status": showsStatus,
             ]
             if let path = e["path"] as? String, let data = try? JSONSerialization.data(withJSONObject: stats) {
                 try? data.write(to: URL(fileURLWithPath: path))
