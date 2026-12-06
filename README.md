@@ -90,6 +90,7 @@ Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wh
 - iOS ends a Live Activity after eight hours. The Mac starts him afresh before then, but only while you're using it, because a start lights up the phone: after a night away he's back when you are.
 - **Tap** him to go to the session. A cloud session opens on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. A session on your Mac can't be opened from the phone, so the tap opens Claude Code on claude.ai instead, where the session is listed if Remote Control is on for it. (A tap can only open the Clawd Island app, which passes the link straight on.)
 - A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
+- **Open the Clawd Island app** to keep an eye on every session on your Mac, not just the one in the island. Each shows its figure, what it's doing or what it needs from you, how long it has been at it, how far through its plan it is (tap the bar for the steps), and, for a cloud session, a button to open it on claude.ai. Sessions that need you come first, then the ones at work, then finished and quiet ones. With more than one session open, the expanded island and the Lock Screen say how many ("3 sessions · 1 needs you"), and that line opens the list.
 
 ### What you need
 
@@ -106,13 +107,15 @@ Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wh
 
 Clawd appears on the phone for a few seconds to confirm, then settles down to rest there. After that, the island's right-click menu has **Send Test to iPhone** and switches for **Show on iPhone** and **Keep Clawd on iPhone Between Turns**.
 
-**Updating from an earlier version:** after installing the new iPhone app, pair again (**Pair Again from Clipboard**). Its pairing code tells the Mac that it can show Clawd resting; until then the Mac keeps to the old way, where he leaves between turns.
+**Updating from an earlier version:** after installing the new iPhone app, pair again (**Pair Again from Clipboard**). Its pairing code tells the Mac that it can show Clawd resting; until then the Mac keeps to the old way, where he leaves between turns. The list of sessions needs the new Mac app and the new iPhone app; with an older Mac app, the iPhone app shows just the session in the island.
 
 ### How the iPhone part works
 
 There is no server. The Mac app talks to Apple Push Notification service itself, signing each request with your push key. It starts the Live Activity with a push-to-start notification and keeps it current over one broadcast channel, so nothing has to travel back from the phone. The pairing code is the only thing the phone hands over: its push-to-start token, plus which app and push environment it belongs to.
 
 Apple's push service turns updates away when they come every second or two, as an agent's tool calls do, and also after an hour or so of one every twelve seconds. So "needs you" and "done" go out at once, a new step within a few seconds, and anything else every 15 seconds in a turn's first minute, every 30 for the next ten, and once a minute after that, each carrying whatever is true by the time it leaves. An update that is turned away all the same is sent again a little later. `~/.claude/clawd-island/iphone.log` records what was started, which alerts went out, and anything Apple refused.
+
+The app's list of sessions travels the same way. Every push carries a compact summary of each session open on the Mac (up to eight, most pressing first, with up to six steps of each plan), and the app reads it from its own Live Activity. A push can hold only 4 KB, so when the list won't fit, the least pressing sessions lose their steps first, then their place, and are counted as "more" instead. Another session starting, finishing or moving on a step goes out within ten seconds; one that needs you takes the island, so that goes at once. The app keeps the last list it got, so it has something to show, marked with how old it is, when no activity is up.
 
 Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
@@ -163,7 +166,7 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 
 **Progress comes from hooks.** Claude Code's eight hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PreCompact`, `SessionEnd`), and the matching events of Codex and Antigravity, run `clawd-hook`. It's a small C program that forwards the event's JSON to the app over a Unix socket at `~/.claude/clawd-island/island.sock`, with a note of which agent sent it. It always exits 0 and changes nothing: for Claude Code and Codex it prints nothing, and Antigravity, which expects an answer, gets the one that leaves things as they were (`allow` before a tool, which hands the call on to Antigravity's own permission rules). It takes about 2 ms, and returns at once if the island isn't running. Step counts are read from the plan and todo tool calls the agent makes.
 
-**Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, the session's project name, current step and tool-call label go to Apple's push service on their way to your phone. The optional cloud relay only brings events in: a separate helper receives them from your own Cloudflare Worker, and nothing from your Mac's sessions goes out through it.
+**Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, each open session's title, project name, plan steps, current step and tool-call label go to Apple's push service on their way to your phone. The optional cloud relay only brings events in: a separate helper receives them from your own Cloudflare Worker, and nothing from your Mac's sessions goes out through it.
 
 **Sharing the island.** macOS draws its own Live Activities in a pill that grows out from the camera, and offers no API for how wide that pill currently is. But the window server will say which window would take a click at any point (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`), and the system's island takes clicks exactly where its pill is. Clawd Island probes along the band four times a second to find the pill's real edges, and sits one window level below it so the system's content always draws on top.
 
@@ -216,6 +219,7 @@ defaults write local.clawd.island overhang 2
 - On iPhone, a tap opens only cloud sessions themselves. For a session on your Mac it opens Claude Code on claude.ai, and the session is there only if Remote Control is on for it.
 - On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.
 - On iPhone, the resting figure can only open Claude Code: Codex and Antigravity have nowhere to go on the phone.
+- On iPhone, the list of sessions is for watching: nothing goes back to the Mac, so you can't answer a permission prompt or send a message from it. Open a cloud session on claude.ai for that. It is as fresh as the last push ("needs you" and "done" at once, other news within seconds, the rest within a minute), and while no activity is up (swiped away, or resting switched off between turns) it shows the last list it got.
 - This is an overlay window, not a real Live Activity: the macOS 27.2 SDK does not offer ActivityKit to Mac apps.
 
 ## Not affiliated with Anthropic
