@@ -313,6 +313,17 @@ final class IslandPanelController: NSObject {
             }
         }
 
+        // Quick actions for the session on show.
+        if let session = store.primary {
+            menu.addItem(.separator())
+            let name = session.name
+            let label = name.count > 40 ? String(name.prefix(39)) + "…" : name
+            menu.addItem(item("Copy \"\(label)\"", #selector(copyName(_:)), object: name))
+            if !session.cwd.isEmpty {
+                menu.addItem(item("Show in Finder", #selector(revealInFinder(_:)), object: session.cwd))
+            }
+        }
+
         // iPhone: mirror the island onto a paired phone as a Live Activity.
         menu.addItem(.separator())
         if let device = phone.pairedDevice {
@@ -341,6 +352,17 @@ final class IslandPanelController: NSObject {
 
     @objc private func follow(_ sender: NSMenuItem) {
         store.followed = sender.representedObject as? String
+    }
+
+    @objc private func copyName(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(name, forType: .string)
+    }
+
+    @objc private func revealInFinder(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String else { return }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
     }
 
     @objc private func togglePhone() {
