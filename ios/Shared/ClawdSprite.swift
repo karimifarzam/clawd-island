@@ -294,15 +294,18 @@ struct StatusGlyph: View {
                 .foregroundStyle(Palette.green)
         case .thinking, .working:
             if let progress = state.progress {
-                HStack(spacing: size * 0.22) {
+                let line = size * 0.19
+                HStack(spacing: size * 0.13) {
+                    // Drawn inside the frame: a stroke centred on the outline would spill half its
+                    // width over the frame's edge, and the island cuts off whatever does.
                     ZStack {
-                        Circle().stroke(Color.white.opacity(0.2), lineWidth: size * 0.19)
-                        Circle()
+                        Circle().inset(by: line / 2).stroke(Color.white.opacity(0.2), lineWidth: line)
+                        Circle().inset(by: line / 2)
                             .trim(from: 0, to: max(0.03, progress))
-                            .stroke(Palette.accent(state.who), style: StrokeStyle(lineWidth: size * 0.19, lineCap: .round))
+                            .stroke(Palette.accent(state.who), style: StrokeStyle(lineWidth: line, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
-                    .frame(width: size * 0.82, height: size * 0.82)
+                    .frame(width: size * 0.82 + line, height: size * 0.82 + line)
                     if showsCount {
                         Text(state.stepLabel)
                             .font(.system(size: size * 0.62, weight: .semibold, design: .rounded))
