@@ -89,7 +89,7 @@ Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wh
 - Two minutes after the turn finishes, he goes back to resting.
 - iOS ends a Live Activity after eight hours. The Mac starts him afresh before then, but only while you're using it, because a start lights up the phone: after a night away he's back when you are.
 - **Tap** him to go to the session. A cloud session opens on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. A session on your Mac can't be opened from the phone, so the tap opens Claude Code on claude.ai instead, where the session is listed if Remote Control is on for it. (A tap can only open the Clawd Island app, which passes the link straight on.)
-- A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
+- A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching. A clock is what keeps moving: while he works, the right of the island counts up how long the turn has been running, or, with a plan, shows the progress ring and step count.
 - **Open the Clawd Island app** to keep an eye on every session on your Mac, not just the one in the island. Each shows its figure, what it's doing or what it needs from you, how long it has been at it, and how far through its plan it is (tap the bar for the steps). Tap a cloud session's card to go straight to it on claude.ai. Sessions that need you come first, then the ones at work, then finished and quiet ones. With more than one session open, the expanded island and the Lock Screen say how many ("3 sessions · 1 needs you"), and that line opens the list.
 
 ### What you need
