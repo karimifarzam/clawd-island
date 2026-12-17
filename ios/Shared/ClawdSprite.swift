@@ -275,8 +275,8 @@ struct SparkleSprite: View {
     }
 }
 
-/// The status glyph that sits opposite the figure: a step ring, a spinner of dots, "!" or a check.
-/// Nothing at all while the figure rests between turns.
+/// The status glyph that sits opposite the figure: a step ring, the turn's running clock, "!" or a
+/// check. Nothing at all while the figure rests between turns.
 struct StatusGlyph: View {
     let state: ClawdActivityAttributes.ContentState
     var size: CGFloat = 18
@@ -294,15 +294,18 @@ struct StatusGlyph: View {
                 .foregroundStyle(Palette.green)
         case .thinking, .working:
             if let progress = state.progress {
-                HStack(spacing: size * 0.22) {
+                let line = size * 0.19
+                HStack(spacing: size * 0.13) {
+                    // Drawn inside the frame: a stroke centred on the outline would spill half its
+                    // width over the frame's edge, and the island cuts off whatever does.
                     ZStack {
-                        Circle().stroke(Color.white.opacity(0.2), lineWidth: size * 0.19)
-                        Circle()
+                        Circle().inset(by: line / 2).stroke(Color.white.opacity(0.2), lineWidth: line)
+                        Circle().inset(by: line / 2)
                             .trim(from: 0, to: max(0.03, progress))
-                            .stroke(Palette.accent(state.who), style: StrokeStyle(lineWidth: size * 0.19, lineCap: .round))
+                            .stroke(Palette.accent(state.who), style: StrokeStyle(lineWidth: line, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
-                    .frame(width: size * 0.82, height: size * 0.82)
+                    .frame(width: size * 0.82 + line, height: size * 0.82 + line)
                     if showsCount {
                         Text(state.stepLabel)
                             .font(.system(size: size * 0.62, weight: .semibold, design: .rounded))
@@ -310,6 +313,8 @@ struct StatusGlyph: View {
                             .foregroundStyle(.white.opacity(0.9))
                     }
                 }
+            } else if let start = state.startDate {
+                RunningClock(start: start, size: size * 0.82, tint: Palette.accent(state.who))
             } else {
                 HStack(spacing: size * 0.16) {
                     ForEach(0..<3, id: \.self) { i in
@@ -322,5 +327,30 @@ struct StatusGlyph: View {
         case .resting:
             EmptyView()
         }
+    }
+}
+
+/// How long the turn has been running, ticking every second. A Live Activity can't loop an
+/// animation, but it does keep a timer going between updates, so this is what shows the agent
+/// is at work while nothing new arrives. On the Mac, a spinner does that.
+struct RunningClock: View {
+    let start: Date
+    var size: CGFloat = 14
+    var tint = Palette.clawd
+
+    var body: some View {
+        // A timer is laid out as wide as it could ever get, which would stretch the island. A
+        // stand-in of the width it needs sets the frame instead, with an hour's digits once the
+        // turn is getting on for one.
+        Text(Date().timeIntervalSince(start) < 50 * 60 ? "00:00" : "0:00:00")
+            .hidden()
+            .overlay(alignment: .trailing) {
+                // A Mac clock a little ahead of the phone's would otherwise count down first.
+                Text(min(start, Date()), style: .timer)
+                    .multilineTextAlignment(.trailing)
+            }
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(tint)
     }
 }

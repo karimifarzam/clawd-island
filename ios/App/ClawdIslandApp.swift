@@ -87,12 +87,14 @@ struct ContentView: View {
             .task {
                 // For screenshots: `xcrun simctl launch booted <bundle id> -playPreview`, or
                 // `… -previewStill resting -previewAgent codex` for one still that stays put, with five
-                // sample sessions for the list unless `-previewSessions NO`.
+                // sample sessions for the list unless `-previewSessions NO`, and a plan unless `-previewPlan NO`.
                 let defaults = UserDefaults.standard
                 if ProcessInfo.processInfo.arguments.contains("-playPreview") { pairing.runPreview() }
                 if let phase = defaults.string(forKey: "previewStill") {
+                    // A launch argument arrives as the string "NO", which `bool(forKey:)` reads and `as? Bool` doesn't.
+                    func on(_ key: String) -> Bool { defaults.object(forKey: key) == nil || defaults.bool(forKey: key) }
                     await pairing.showStill(phase, agent: defaults.string(forKey: "previewAgent") ?? "claude",
-                                            sessions: defaults.object(forKey: "previewSessions") as? Bool ?? true)
+                                            sessions: on("previewSessions"), plan: on("previewPlan"))
                 }
                 // `-previewScrollToEnd YES` shows the bottom of the list.
                 if defaults.bool(forKey: "previewScrollToEnd") {

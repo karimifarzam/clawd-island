@@ -144,8 +144,8 @@ final class Pairing: ObservableObject {
 
     #if DEBUG
     /// One still of the activity, in place of any shown before, for screenshots. It stays until
-    /// the next one: nothing has to keep running in the background.
-    func showStill(_ phase: String, agent: String, sessions: Bool = true) async {
+    /// the next one: nothing has to keep running in the background. Without `plan`, the turn has no steps.
+    func showStill(_ phase: String, agent: String, sessions: Bool = true, plan: Bool = true) async {
         for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == "Still" {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
@@ -154,7 +154,7 @@ final class Pairing: ObservableObject {
         let state = ClawdActivityAttributes.ContentState(
             phase: phase, headline: resting ? "All quiet" : "Fix the date parser",
             detail: resting ? "Tap to open Claude Code" : "Editing DateParser.swift",
-            project: resting ? "Your Mac" : "my-app", stepsDone: resting ? 0 : 1, stepsTotal: resting ? 0 : 3,
+            project: resting ? "Your Mac" : "my-app", stepsDone: resting || !plan ? 0 : 1, stepsTotal: resting || !plan ? 0 : 3,
             startedAt: resting ? 0 : now - 42, finishedAfter: 0, beat: 1,
             link: "https://claude.ai/code", agent: agent,
             sessions: sessions ? Self.sampleSessions(now: now) : nil, sentAt: now - 6)
