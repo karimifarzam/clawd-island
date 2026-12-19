@@ -316,6 +316,10 @@ final class IslandPanelController: NSObject {
         // iPhone: mirror the island onto a paired phone as a Live Activity.
         menu.addItem(.separator())
         if let device = phone.pairedDevice {
+            if phone.needsPairingAgain {
+                // iOS has given the phone a new code. No action: it is here to be read.
+                menu.addItem(NSMenuItem(title: "\(device) Needs Pairing Again", action: nil, keyEquivalent: ""))
+            }
             menu.addItem(item("Show on \(device)", #selector(togglePhone), on: phone.isEnabled))
             if phone.canRest {
                 menu.addItem(item("Keep Clawd on \(device) Between Turns", #selector(togglePhoneRest), on: phone.keepsResting))

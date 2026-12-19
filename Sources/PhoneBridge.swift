@@ -323,6 +323,11 @@ final class PhoneBridge {
         }
     }
 
+    /// Apple has refused the code the phone was paired with. iOS gives a phone a new one now and
+    /// then (a restart of the phone is a usual moment), and nothing travels from the phone to this
+    /// Mac to say so: it has to be paired again. Nothing more is sent until it is.
+    var needsPairingAgain: Bool { pairing?.refused ?? false }
+
     /// The paired phone's app can show the figure resting between turns.
     var canRest: Bool { pairing?.canRest ?? false }
 
@@ -407,6 +412,11 @@ final class PhoneBridge {
             do {
                 try await started.value
                 record("test started (\(agent.rawValue))")
+                if pairing?.refused == true {
+                    pairing?.refused = nil
+                    save()
+                    evaluate()
+                }
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 var next = first
                 next.stepsDone = 1
@@ -422,6 +432,7 @@ final class PhoneBridge {
             } catch {
                 forget()
                 record("test failed: \(error)")
+                noteRefusal(error)
             }
         }
     }
@@ -439,7 +450,7 @@ final class PhoneBridge {
     // MARK: Following the island
 
     private func evaluate() {
-        guard client != nil, let pairing, pairing.enabled, pairing.channel != nil else { return }
+        guard client != nil, let pairing, pairing.enabled, pairing.channel != nil, pairing.refused != true else { return }
         let session = store.steady
         // The phone is following a turn (rather than resting, or showing nothing).
         let following = live && !resting
@@ -530,6 +541,7 @@ final class PhoneBridge {
             } catch {
                 record("start failed: \(error)")
                 forget()
+                noteRefusal(error)
             }
         }
     }
@@ -560,6 +572,7 @@ final class PhoneBridge {
                 record("rest failed: \(error)")
                 forget()
                 restRetryAfter = Date().addingTimeInterval(30 * 60)
+                noteRefusal(error)
             }
         }
     }
@@ -608,6 +621,15 @@ final class PhoneBridge {
         live = false
         resting = false
         sent = nil
+    }
+
+    /// A start Apple turned away because it no longer knows the phone's code is the last one
+    /// tried: the menu says the phone needs pairing again, and the log says why.
+    private func noteRefusal(_ error: Error) {
+        guard let error = error as? APNsError, error.isDeadToken, pairing != nil, pairing?.refused != true else { return }
+        pairing?.refused = true
+        save()
+        record("Apple no longer takes this iPhone's pairing code. Open Clawd Island on the iPhone, copy its pairing code, and choose Pair Again from Clipboard here.")
     }
 
     /// Whether someone has used this Mac in the last quarter of an hour.

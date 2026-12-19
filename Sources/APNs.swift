@@ -18,6 +18,10 @@ struct PhonePairing: Codable, Equatable {
     /// Whether the figure stays on the phone between turns. Nil: yes, if the phone can show it.
     var rest: Bool?
 
+    /// Apple's push service no longer takes `token`: iOS has given the phone another, which
+    /// only pairing again hands over.
+    var refused: Bool?
+
     var canRest: Bool { (version ?? 1) >= 2 }
 
     static let prefix = "clawd-island:"
@@ -44,6 +48,12 @@ enum APNsError: Error, CustomStringConvertible {
     case unreadableKey(String)
     case rejected(status: Int, reason: String)
     case noChannelReturned
+
+    /// Apple's push service doesn't know the phone's token (any more). Trying again won't help.
+    var isDeadToken: Bool {
+        guard case .rejected(_, let reason) = self else { return false }
+        return ["BadDeviceToken", "Unregistered", "ExpiredToken", "DeviceTokenNotForTopic"].contains(reason)
+    }
 
     var description: String {
         switch self {
