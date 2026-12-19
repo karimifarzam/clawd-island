@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// activity is showing. iOS allows the app about half a minute.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        NSLog("Clawd Island: the Mac asked for this iPhone's pairing code")
         Task { @MainActor in
             await Pairing.shared.answerMac()
             completionHandler(.newData)
