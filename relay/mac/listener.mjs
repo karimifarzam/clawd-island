@@ -1,6 +1,7 @@
 // Clawd relay listener: takes the encrypted Claude Code cloud events waiting on your Cloudflare
 // relay and hands them to Clawd Island over its local socket, the same way the island's own
-// hook does for sessions on this Mac. Runs from a LaunchAgent; needs Node 22 or later.
+// hook does for sessions on this Mac. Notes from the island's iPhone app come the same way.
+// Runs from a LaunchAgent; needs Node 22 or later.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { createConnection } from "node:net";
 import { pbkdf2Sync, createDecipheriv } from "node:crypto";
@@ -69,7 +70,10 @@ function receive(data) {
   queue = queue.then(async () => {
     if (frame.id && frame.id <= since) return;
     try {
-      await hand(unseal(frame.body));
+      // A note from the iPhone app (its new pairing code) is sealed for the island itself,
+      // with the secret the two share from pairing, and goes on as it is.
+      if (frame.body.startsWith("phone:")) await hand({ hook_event_name: "_PhoneReport", report: frame.body.slice(6) });
+      else await hand(unseal(frame.body));
     } catch (error) {
       log("dropped an event that could not be opened:", error.message);
     }
