@@ -22,7 +22,8 @@ final class MacFeed: ObservableObject {
     @Published private(set) var live = false
 
     private var watched: Set<String> = []
-    private static let saved = "macReport"
+    /// Where the last report is kept. Its being there at all says the Mac has reached this iPhone.
+    static let saved = "macReport"
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.saved),

@@ -43,6 +43,7 @@ struct ContentView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    if pairing.needsPairingAgain { pairAgain }
                     if let report = feed.report {
                         SessionsBoard(report: report, live: feed.live)
                         if !pairing.activitiesEnabled { activitiesOff }
@@ -146,17 +147,7 @@ struct ContentView: View {
                 .font(.system(size: 22, weight: .semibold))
 
             step(1, "Copy this iPhone’s pairing code.")
-            Button {
-                pairing.copyPairingCode()
-            } label: {
-                Text(pairing.copied ? "Copied" : "Copy pairing code")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Capsule().fill(pairing.pairingCode == nil ? Palette.graphite.opacity(0.35) : Color.black))
-                    .foregroundStyle(.white)
-            }
-            .disabled(pairing.pairingCode == nil)
+            copyButton
 
             if pairing.pairingCode == nil {
                 Text("Waiting for iOS to issue a code. This takes a few seconds on first launch and needs an internet connection.")
@@ -167,6 +158,37 @@ struct ContentView: View {
             step(2, "On your Mac, right-click Clawd and choose Pair iPhone from Clipboard.")
             step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him while he rests to open Claude Code, and open this app to see every session on your Mac.")
         }
+    }
+
+    private var copyButton: some View {
+        Button {
+            pairing.copyPairingCode()
+        } label: {
+            Text(pairing.copied ? "Copied" : "Copy pairing code")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(Capsule().fill(pairing.pairingCode == nil ? Palette.graphite.opacity(0.35) : Color.black))
+                .foregroundStyle(.white)
+        }
+        .disabled(pairing.pairingCode == nil)
+    }
+
+    /// iOS has given this iPhone a new code, which the Mac can't learn of by itself.
+    private var pairAgain: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Pair with your Mac again").font(.system(size: 16, weight: .semibold))
+                Text("iOS has given this iPhone a new pairing code, as it does now and then, often after a restart. Your Mac still has the old one, so Clawd can’t get here. Copy the new code, then on your Mac right-click Clawd and choose Pair Again from Clipboard.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Palette.graphite)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            copyButton
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.amber.opacity(0.22)))
     }
 
     private var preview: some View {

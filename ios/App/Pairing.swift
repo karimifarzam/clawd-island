@@ -18,12 +18,27 @@ final class Pairing: ObservableObject {
     /// Why the preview couldn't start, in iOS's words.
     @Published private(set) var previewProblem: String?
 
+    /// iOS has replaced this iPhone's code since the Mac last reached it, so the Mac is still
+    /// pushing to the old one. Nothing travels from here to the Mac, so only pairing again hands
+    /// the new code over. Stays set until the Mac turns up again.
+    @Published private(set) var needsPairingAgain = UserDefaults.standard.bool(forKey: Saved.changed)
+
+    private enum Saved {
+        static let token = "startToken"
+        static let changed = "startTokenChanged"
+        /// The activities already on the phone when the code changed: they say nothing about
+        /// whether the Mac can still start one.
+        static let before = "activitiesBeforeChange"
+    }
+
     /// Whose figure the next preview shows. They take turns: Claude, Codex, Antigravity.
     @Published private(set) var previewAgent = ClawdActivityAttributes.ContentState.Agent.claude
 
     private var preview: Activity<ClawdActivityAttributes>?
     /// The machine named on the preview's activity, so it isn't taken for news from the Mac.
     static let previewName = "Preview"
+    /// The machine named on a still shown for screenshots.
+    static let stillName = "Still"
     /// Background time asked of iOS so the preview carries on once you've left the app to watch it.
     private var previewTime = UIBackgroundTaskIdentifier.invalid
 
@@ -34,12 +49,27 @@ final class Pairing: ObservableObject {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
-        // Arrives shortly after first launch, and again whenever iOS rotates it.
+        // iOS hands the code over shortly after the first launch that follows an install or a
+        // restart of the phone, and again whenever it replaces it, but not at every launch. So
+        // the last one is kept, and the pairing code is there each time the app is opened.
+        startToken = UserDefaults.standard.string(forKey: Saved.token)
+        if let token = Activity<ClawdActivityAttributes>.pushToStartToken { took(token) }
         Task { [weak self] in
             for await token in Activity<ClawdActivityAttributes>.pushToStartTokenUpdates {
-                self?.startToken = token.map { String(format: "%02x", $0) }.joined()
+                self?.took(token)
             }
         }
+        // An activity the Mac starts from now on shows that it can reach this iPhone.
+        for activity in Activity<ClawdActivityAttributes>.activities { heard(activity) }
+        Task { [weak self] in
+            for await activity in Activity<ClawdActivityAttributes>.activityUpdates {
+                self?.heard(activity)
+            }
+        }
+        #if DEBUG
+        // For screenshots: `-previewPairAgain YES` shows the notice.
+        if UserDefaults.standard.bool(forKey: "previewPairAgain") { needsPairingAgain = true }
+        #endif
         Task { [weak self] in
             for await enabled in ActivityAuthorizationInfo().activityEnablementUpdates {
                 self?.activitiesEnabled = enabled
@@ -50,6 +80,35 @@ final class Pairing: ObservableObject {
                 self?.frequentUpdatesEnabled = enabled
             }
         }
+    }
+
+    /// A code from iOS. A different one from the last means the Mac, if it was paired, now
+    /// holds one that Apple's push service no longer takes.
+    private func took(_ data: Data) {
+        let token = data.map { String(format: "%02x", $0) }.joined()
+        guard token != startToken else { return }
+        let replaced = startToken != nil
+        startToken = token
+        let defaults = UserDefaults.standard
+        defaults.set(token, forKey: Saved.token)
+        // The first code this app has seen replaces nothing, and before the Mac has ever been
+        // heard from there is no pairing to go out of date.
+        guard replaced, defaults.data(forKey: MacFeed.saved) != nil else { return }
+        defaults.set(Activity<ClawdActivityAttributes>.activities.map(\.id), forKey: Saved.before)
+        defaults.set(true, forKey: Saved.changed)
+        needsPairingAgain = true
+    }
+
+    /// An activity from the Mac that wasn't here when the code changed: the Mac reached this
+    /// iPhone after all (it was paired again, or Apple still takes the old code).
+    private func heard(_ activity: Activity<ClawdActivityAttributes>) {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: Saved.changed),
+              ![Self.previewName, Self.stillName].contains(activity.attributes.machine),
+              !(defaults.stringArray(forKey: Saved.before) ?? []).contains(activity.id) else { return }
+        defaults.removeObject(forKey: Saved.changed)
+        defaults.removeObject(forKey: Saved.before)
+        needsPairingAgain = false
     }
 
     /// `clawd-island:` followed by base64 JSON: the token plus which app and push
@@ -146,7 +205,7 @@ final class Pairing: ObservableObject {
     /// One still of the activity, in place of any shown before, for screenshots. It stays until
     /// the next one: nothing has to keep running in the background.
     func showStill(_ phase: String, agent: String, sessions: Bool = true) async {
-        for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == "Still" {
+        for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == Self.stillName {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         let resting = phase == "resting"
@@ -159,7 +218,7 @@ final class Pairing: ObservableObject {
             link: "https://claude.ai/code", agent: agent,
             sessions: sessions ? Self.sampleSessions(now: now) : nil, sentAt: now - 6)
         do {
-            _ = try Activity.request(attributes: ClawdActivityAttributes(machine: "Still"),
+            _ = try Activity.request(attributes: ClawdActivityAttributes(machine: Self.stillName),
                                      content: .init(state: state, staleDate: nil), pushType: nil)
         } catch {
             previewProblem = error.localizedDescription
