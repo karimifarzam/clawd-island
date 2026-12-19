@@ -7,6 +7,8 @@ Sessions that run somewhere else can't reach the island's socket on your Mac. Th
 
 It can't show **Codex cloud tasks** or **Antigravity's Remote Agents**; see [What can't be shown](#what-cant-be-shown).
 
+The relay also carries one thing the other way for the iPhone app, if you use it: the phone's new pairing code, after iOS has replaced it (usually when the phone restarts), so you don't have to pair again by hand. See [After a restart of the iPhone](../README.md#after-a-restart-of-the-iphone).
+
 ```
 cloud session ──hook──▶ your Cloudflare Worker ──WebSocket──▶ helper on your Mac ──socket──▶ Clawd Island
 ```
@@ -19,6 +21,7 @@ cloud session ──hook──▶ your Cloudflare Worker ──WebSocket──�
 
 - Each summary is encrypted in the cloud with a key that only your Mac holds (AES-256, the same `openssl enc` envelope the Mac opens with Node's crypto). Cloudflare sees scrambled text.
 - The Worker answers only at a long random address; anything else gets a 404.
+- The iPhone app posts to a second address, made from the first (a SHA-256 of it) so that it doesn't give the first away. It only takes notes in: nothing can be listened to there. Each note is sealed with a secret the phone and the Mac share from pairing, and holds the phone's push tokens and how many of the Mac's activities it shows.
 - A summary holds the session's title (Claude Code only), working folder, plan or todo items, notification text (such as a permission request), and the first 100 characters of a tool call's command, file path or description. For a Codex patch, only the names of the files it touches. Your prompts and tool output are never sent.
 
 ## Cost
