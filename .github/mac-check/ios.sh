@@ -75,8 +75,15 @@ xcrun simctl launch "$UDID" "$BUNDLE" -previewPairAgain YES -previewStill restin
 sleep 8; shoot "3-pair-again"; running "pair again"
 xcrun simctl terminate "$UDID" "$BUNDLE"
 
-# A silent push, as the Mac sends: the app is started in the background and stays up to answer.
+# A silent push, as the Mac sends, to the app while it is open: it takes it and carries on.
+xcrun simctl launch "$UDID" "$BUNDLE"
+sleep 5
 cat > /tmp/wake.apns <<JSON
 {"Simulator Target Bundle": "$BUNDLE", "aps": {"content-available": 1}}
 JSON
-xcrun simctl push "$UDID" "$BUNDLE" /tmp/wake.apns && sleep 3 && running "woken by a silent push" || echo "the simulator took no silent push"
+xcrun simctl push "$UDID" "$BUNDLE" /tmp/wake.apns
+sleep 8
+xcrun simctl spawn "$UDID" log show --last 1m --predicate 'process == "ClawdIsland" AND eventMessage CONTAINS "the Mac asked"' | tail -3
+xcrun simctl spawn "$UDID" log show --last 1m --predicate 'process == "ClawdIsland" AND eventMessage CONTAINS "the Mac asked"' | grep -q "the Mac asked" \
+    && echo "The app took the silent push." || echo "The simulator did not hand the app the silent push."
+running "after a silent push"
