@@ -32,7 +32,36 @@ BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist
 sleep 5
 
 shoot() { xcrun simctl io "$UDID" screenshot "$OUT/$1.png" > /dev/null 2>&1 || echo "no screenshot $1"; }
-running() { xcrun simctl spawn "$UDID" launchctl list | grep -q "$BUNDLE" && echo "$1: the app is running" || { echo "$1: the app is NOT running"; exit 1; }; }
+running() {
+    local listed; listed=$(xcrun simctl spawn "$UDID" launchctl list || true)
+    if grep -q "$BUNDLE" <<< "$listed"; then echo "$1: the app is running"; return; fi
+    echo "$1: the app is NOT running"
+    sleep 10
+    ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | tail -8
+    for report in ~/Library/Logs/DiagnosticReports/ClawdIsland*; do
+        [ -f "$report" ] || continue
+        cp "$report" "$OUT/"
+        python3 - "$report" <<'PY'
+import json, sys
+text = open(sys.argv[1]).read()
+head, _, body = text.partition("\n")
+try:
+    data = json.loads(body)
+except ValueError:
+    print(text[:6000]); sys.exit()
+print("exception:", json.dumps(data.get("exception")), "termination:", json.dumps(data.get("termination")))
+print("asi:", json.dumps(data.get("asi")))
+images = data.get("usedImages", [])
+for thread in data.get("threads", []):
+    if not thread.get("triggered"): continue
+    for frame in thread.get("frames", [])[:40]:
+        image = images[frame["imageIndex"]].get("name", "?") if frame.get("imageIndex", -1) < len(images) else "?"
+        print("  ", image, frame.get("symbol", "?"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+PY
+    done
+    xcrun simctl spawn "$UDID" log show --last 2m --predicate 'process == "ClawdIsland"' 2>/dev/null | tail -40 || true
+    exit 1
+}
 
 xcrun simctl launch "$UDID" "$BUNDLE"
 sleep 6; shoot "1-first-launch"; running "first launch"
