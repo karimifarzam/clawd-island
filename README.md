@@ -109,6 +109,8 @@ Clawd appears on the phone for a few seconds to confirm, then settles down to re
 
 **Updating from an earlier version:** after installing the new iPhone app, pair again (**Pair Again from Clipboard**). Its pairing code tells the Mac that it can show Clawd resting; until then the Mac keeps to the old way, where he leaves between turns. The list of sessions needs the new Mac app and the new iPhone app; with an older Mac app, the iPhone app shows just the session in the island.
 
+**If Clawd stops turning up on the phone** (after restarting it, say): the pairing code holds a token that iOS replaces now and then, and a restart of the phone is a usual moment for that. Nothing travels from the phone to the Mac, so the Mac can't learn the new one by itself and goes on pushing to the old one. Open the iPhone app: if the code has changed it says so at the top, with the button to copy the new one, and **Pair Again from Clipboard** on the Mac takes it. The island's right-click menu says the phone needs pairing again once Apple has refused the old code. If neither has anything to say, the Mac itself may be asleep or offline (everything is pushed from it), or Clawd is only missing until there is news: he is back with the next turn that runs for 20 seconds, or at once with **Send Test to iPhone**.
+
 ### How the iPhone part works
 
 There is no server. The Mac app talks to Apple Push Notification service itself, signing each request with your push key. It starts the Live Activity with a push-to-start notification and keeps it current over one broadcast channel, so nothing has to travel back from the phone. The pairing code is the only thing the phone hands over: its push-to-start token, plus which app and push environment it belongs to.
