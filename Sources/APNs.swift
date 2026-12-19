@@ -18,9 +18,15 @@ struct PhonePairing: Codable, Equatable {
     /// Whether the figure stays on the phone between turns. Nil: yes, if the phone can show it.
     var rest: Bool?
 
-    /// Apple's push service no longer takes `token`: iOS has given the phone another, which
-    /// only pairing again hands over.
+    /// Apple's push service no longer takes `token`: iOS has given the phone another. The phone
+    /// sends it through the relay if it can; otherwise only pairing again hands it over.
     var refused: Bool?
+    /// Shared with the phone's app from pairing code version 3: seals what it reports back.
+    var secret: String?
+    /// The app's ordinary push token (hex): wakes it in the background, so it can report.
+    var wake: String?
+    /// When the last report taken from the phone was made (its clock, Unix seconds).
+    var heard: Double?
 
     var canRest: Bool { (version ?? 1) >= 2 }
 
@@ -36,11 +42,14 @@ struct PhonePairing: Codable, Equatable {
               token.allSatisfy(\.isHexDigit),
               let bundle = object["bundle"] as? String, !bundle.isEmpty,
               let team = object["team"] as? String, !team.isEmpty else { return nil }
-        return PhonePairing(
+        var pairing = PhonePairing(
             token: token, bundle: bundle, team: team,
             environment: object["environment"] as? String == "production" ? "production" : "development",
             device: object["device"] as? String ?? "iPhone",
             version: object["v"] as? Int)
+        if let secret = object["secret"] as? String, Data(base64Encoded: secret)?.count == 32 { pairing.secret = secret }
+        if let wake = object["wake"] as? String, !wake.isEmpty, wake.allSatisfy(\.isHexDigit) { pairing.wake = wake }
+        return pairing
     }
 }
 
@@ -102,6 +111,18 @@ actor APNsClient {
         try await send(request, body: body, expecting: 200)
     }
 
+    /// Wakes the phone's app in the background for a moment (a silent push), so it can report
+    /// its pairing code and whether the Mac's activity is showing. Apple keeps the latest one for
+    /// an hour for a phone that is off, which is how a phone that has just restarted gets it.
+    func wake(_ deviceToken: String) async throws {
+        var request = URLRequest(url: URL(string: "https://\(host)/3/device/\(deviceToken)")!)
+        request.setValue(pairing.bundle, forHTTPHeaderField: "apns-topic")
+        request.setValue("5", forHTTPHeaderField: "apns-priority")  // required of a silent push
+        request.setValue(String(Int(Date().timeIntervalSince1970) + 3600), forHTTPHeaderField: "apns-expiration")
+        let body = try JSONSerialization.data(withJSONObject: ["aps": ["content-available": 1]])
+        try await send(request, body: body, expecting: 200, type: "background")
+    }
+
     /// Updates or ends every activity listening on the channel.
     func broadcast(body: Data, priority: Int) async throws {
         guard let channel = pairing.channel else { throw APNsError.noChannelReturned }
@@ -131,13 +152,13 @@ actor APNsClient {
     }
 
     @discardableResult
-    private func send(_ request: URLRequest, body: Data, expecting status: Int) async throws -> HTTPURLResponse {
+    private func send(_ request: URLRequest, body: Data, expecting status: Int, type: String = "liveactivity") async throws -> HTTPURLResponse {
         var request = request
         request.httpMethod = "POST"
         request.httpBody = body
         request.timeoutInterval = 15
         request.setValue("bearer \(try providerToken())", forHTTPHeaderField: "authorization")
-        request.setValue("liveactivity", forHTTPHeaderField: "apns-push-type")
+        request.setValue(type, forHTTPHeaderField: "apns-push-type")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
 
         let (data, response) = try await session.data(for: request)

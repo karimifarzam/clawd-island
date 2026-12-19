@@ -230,8 +230,13 @@ struct PhoneSession: Equatable {
 /// only while someone is at the Mac, because a start lights up the phone.
 ///
 /// Each push also lists every session open on this Mac, which the phone's app reads from its
-/// own Live Activity to show them all. Nothing comes back from the phone, so the list can only
-/// be looked at there.
+/// own Live Activity to show them all.
+///
+/// One thing comes back from the phone, if you have a relay (relay/): a short report, whenever
+/// its app gets to run, of the code this Mac needs to start an activity there and of whether
+/// one is showing. iOS replaces that code now and then, usually when the phone restarts, and
+/// ends the activity with it. So this Mac wakes the app now and then to ask, and on its answer
+/// takes the new code and puts the figure back, with nobody pairing again by hand.
 ///
 /// Apple's push service turns updates away ("too many requests") when they come every second
 /// or two, as an agent's tool calls do, and also after an hour of one every twelve seconds. So
@@ -264,6 +269,10 @@ final class PhoneBridge {
     /// The phone may still show an activity from before this app last started (it rests there
     /// now), which the first start here ends, so the two don't sit side by side.
     private var leftover = true
+    /// The phone has just said it shows nothing: put the figure back even with nobody at the Mac.
+    private var phoneAsked = false
+    /// When the phone's app was last woken to report.
+    private var lastWake = Date.distantPast
     /// Nothing goes out before this: set when Apple's push service has turned an update away.
     private var quietUntil = Date.distantPast
     private var backoff: TimeInterval = 0
@@ -284,6 +293,9 @@ final class PhoneBridge {
     static let lingerAfterDone: TimeInterval = 120
     /// iOS ends an activity after eight hours; start a fresh one before that.
     static let maxLifetime: TimeInterval = 7.5 * 3600
+    /// The phone's app is woken to report at most this often. Apple asks for no more than two
+    /// or three silent pushes an hour, and iOS lets fewer through when it is saving power.
+    static let wakeInterval: TimeInterval = 20 * 60
 
     private static var file: String { Paths.dir + "/iphone.json" }
     private static var log: String { Paths.dir + "/iphone.log" }
@@ -299,9 +311,15 @@ final class PhoneBridge {
             DispatchQueue.main.async { self?.evaluate() }
         }
         // Puts the figure on the phone to rest at launch, and keeps it there.
-        DispatchQueue.main.async { [weak self] in self?.evaluate() }
+        DispatchQueue.main.async { [weak self] in
+            self?.evaluate()
+            self?.wakePhone()
+        }
         let timer = Timer(timeInterval: 5 * 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.evaluate() }
+            MainActor.assumeIsolated {
+                self?.evaluate()
+                self?.wakePhone()
+            }
         }
         timer.tolerance = 30
         RunLoop.main.add(timer, forMode: .common)
@@ -324,9 +342,22 @@ final class PhoneBridge {
     }
 
     /// Apple has refused the code the phone was paired with. iOS gives a phone a new one now and
-    /// then (a restart of the phone is a usual moment), and nothing travels from the phone to this
-    /// Mac to say so: it has to be paired again. Nothing more is sent until it is.
+    /// then (a restart of the phone is a usual moment). Nothing more is started there until the
+    /// phone has sent the new one through the relay, or it has been paired again by hand.
     var needsPairingAgain: Bool { pairing?.refused ?? false }
+
+    /// The phone's app reports back through the relay, so a new code arrives without pairing again.
+    var hearsFromPhone: Bool { pairing?.secret != nil && Self.phoneInbox != nil }
+
+    /// Where on the relay the phone's app posts its reports: `<relay>/p/<inbox>`. Nil without a
+    /// relay (relay/setup.sh makes ~/.claude/clawd-relay/config.json).
+    private static var phoneInbox: String? {
+        guard let data = FileManager.default.contents(atPath: NSHomeDirectory() + "/.claude/clawd-relay/config.json"),
+              let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let url = config["url"] as? String, url.hasPrefix("https://"),
+              let topic = config["topic"] as? String, !topic.isEmpty else { return nil }
+        return url + "/p/" + PhoneReport.inbox(topic: topic)
+    }
 
     /// The paired phone's app can show the figure resting between turns.
     var canRest: Bool { pairing?.canRest ?? false }
@@ -374,7 +405,11 @@ final class PhoneBridge {
             scheduleFinish(after: 12)
             try await started?.value
             record("paired with \(fresh.device)\(fresh.canRest ? "" : " (its app is too old to rest between turns)")")
-            return "Paired with \(fresh.device). Clawd should appear in its Dynamic Island for a few seconds now."
+            let paired = "Paired with \(fresh.device). Clawd should appear in its Dynamic Island for a few seconds now."
+            if fresh.secret == nil { return paired }
+            return paired + (Self.phoneInbox != nil
+                ? "\n\nWhen iOS gives the phone a new pairing code, as it does after a restart, the phone now sends it here through your relay by itself."
+                : "\n\nWith a relay (relay/setup.sh), the phone would send its new pairing code here by itself after a restart. Without one, pair again when Clawd stops turning up.")
         } catch {
             forget()
             record("pairing failed: \(error)")
@@ -382,10 +417,13 @@ final class PhoneBridge {
         }
     }
 
-    /// Scripting hooks, sent over the island's socket: `_PhonePair` pairs from the clipboard and
-    /// writes the outcome to `path`; `_PhoneTest` plays the test session.
+    /// Messages for the bridge, sent over the island's socket. Two are scripting hooks: `_PhonePair`
+    /// pairs from the clipboard and writes the outcome to `path`; `_PhoneTest` plays the test
+    /// session. `_PhoneReport` is the relay's helper handing on what the phone's app sent.
     func control(_ name: String, _ event: [String: Any]) {
         switch name {
+        case "_PhoneReport":
+            if let report = event["report"] as? String { took(report: report) }
         case "_PhonePair":
             Task {
                 let message = await pairFromClipboard()
@@ -433,6 +471,69 @@ final class PhoneBridge {
                 forget()
                 record("test failed: \(error)")
                 noteRefusal(error)
+            }
+        }
+    }
+
+    // MARK: Hearing from the phone (through the relay)
+
+    /// What the phone's app sent: its code, and whether one of this Mac's activities is showing.
+    /// Only one sealed with the pairing's secret, and newer than the last, is taken.
+    private func took(report text: String) {
+        guard var paired = pairing, let secret = paired.secret,
+              let report = PhoneReport.open(text, secret: secret), report.at > (paired.heard ?? 0),
+              !report.token.isEmpty, report.token.allSatisfy(\.isHexDigit) else { return }
+        paired.heard = report.at
+        if let wake = report.wake, !wake.isEmpty, wake.allSatisfy(\.isHexDigit) { paired.wake = wake }
+        let fresh = report.token != paired.token
+        if fresh {
+            paired.token = report.token
+            paired.refused = nil
+        }
+        pairing = paired
+        save()
+        if fresh {
+            // iOS has given the phone a new code. Whatever it still shows was started with the
+            // old one: end that, and start afresh with this.
+            connect()
+            record("the iPhone sent a new pairing code")
+            startAfresh(endingOld: true)
+        } else if report.shown == 0, live, resting, paired.refused != true,
+                  report.at > liveSince.timeIntervalSince1970 + 30 {
+            // The figure was resting there, as far as this Mac knew, and has gone: the phone was
+            // restarted, or iOS ended the activity. (During a turn, one that was swiped away is
+            // left alone; the next turn brings it back.)
+            record("the iPhone shows nothing: starting afresh")
+            startAfresh(endingOld: false)
+        }
+    }
+
+    private func startAfresh(endingOld: Bool) {
+        forget()
+        leftover = endingOld
+        restRetryAfter = .distantPast
+        phoneAsked = true
+        evaluate()
+        phoneAsked = false
+    }
+
+    /// Wakes the phone's app to report, if it is time to (or `now`, when something has just
+    /// gone wrong that its report could put right). Only while someone is at the Mac, like
+    /// everything else that isn't news, and only if the report has a way back.
+    private func wakePhone(now: Bool = false) {
+        guard let client, let pairing, pairing.enabled, let token = pairing.wake, hearsFromPhone,
+              now || (Self.someoneIsAround && Date().timeIntervalSince(lastWake) >= Self.wakeInterval) else { return }
+        lastWake = Date()
+        Task {
+            do {
+                try await client.wake(token)
+            } catch {
+                record("couldn't wake the iPhone's app: \(error)")
+                // A push token Apple no longer knows is dropped; the app's next report brings the new one.
+                if (error as? APNsError)?.isDeadToken == true, self.pairing?.wake == token {
+                    self.pairing?.wake = nil
+                    save()
+                }
             }
         }
     }
@@ -530,6 +631,9 @@ final class PhoneBridge {
         let waiting = state.phase == "waiting"
         guard let started = launch(state, title: waiting ? "\(state.agent.name) needs you" : "\(state.agent.name) is working",
                                    text: "\(state.headline) · \(state.project)", sound: waiting) else { return }
+        // Apple can take a start for a code the phone no longer has without saying so. The
+        // phone's report, if it is due one, brings the new code.
+        if Date().timeIntervalSince(lastWake) >= Self.wakeInterval { wakePhone(now: true) }
         Task {
             do {
                 try await started.value
@@ -557,7 +661,7 @@ final class PhoneBridge {
             } else {
                 push(state)  // whoever rests there may have changed, after a short turn of another agent's
             }
-        } else if Self.someoneIsAround, Date() > restRetryAfter {
+        } else if Self.someoneIsAround || phoneAsked, Date() > restRetryAfter {
             startResting(state)
         }
     }
@@ -629,7 +733,12 @@ final class PhoneBridge {
         guard let error = error as? APNsError, error.isDeadToken, pairing != nil, pairing?.refused != true else { return }
         pairing?.refused = true
         save()
-        record("Apple no longer takes this iPhone's pairing code. Open Clawd Island on the iPhone, copy its pairing code, and choose Pair Again from Clipboard here.")
+        if hearsFromPhone, pairing?.wake != nil {
+            record("Apple no longer takes this iPhone's pairing code. Asking its app for the new one.")
+            wakePhone(now: true)
+        } else {
+            record("Apple no longer takes this iPhone's pairing code. Open Clawd Island on the iPhone, copy its pairing code, and choose Pair Again from Clipboard here.")
+        }
     }
 
     /// Whether someone has used this Mac in the last quarter of an hour.
@@ -788,12 +897,15 @@ final class PhoneBridge {
         var alert: [String: Any] = ["title": title, "body": text]
         if sound { alert["sound"] = "default" }
         let beat = beat, channel = pairing?.channel ?? ""
+        // Where the phone's app reports back, if it can (pairing code version 3) and there is a relay.
+        var attributes = ["machine": Self.machine]
+        if pairing?.secret != nil, let inbox = Self.phoneInbox { attributes["reply"] = inbox }
         return payload(state) { state in
             var aps: [String: Any] = [
                 "timestamp": Int(now), "event": "start",
                 "content-state": state.json(beat: beat),
                 "attributes-type": "ClawdActivityAttributes",
-                "attributes": ["machine": Self.machine],
+                "attributes": attributes,
                 "input-push-channel": channel,
                 "alert": alert,
             ]

@@ -318,7 +318,8 @@ final class IslandPanelController: NSObject {
         if let device = phone.pairedDevice {
             if phone.needsPairingAgain {
                 // iOS has given the phone a new code. No action: it is here to be read.
-                menu.addItem(NSMenuItem(title: "\(device) Needs Pairing Again", action: nil, keyEquivalent: ""))
+                let title = phone.hearsFromPhone ? "Waiting for \(device)’s New Pairing Code" : "\(device) Needs Pairing Again"
+                menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
             }
             menu.addItem(item("Show on \(device)", #selector(togglePhone), on: phone.isEnabled))
             if phone.canRest {
