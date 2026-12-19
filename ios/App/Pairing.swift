@@ -8,8 +8,18 @@ import UIKit
 /// directly, so the phone only has to hand over one thing: its push-to-start token.
 /// That travels as a pairing code on the clipboard (Universal Clipboard carries it to
 /// the Mac), so the two never need to find each other on a network.
+///
+/// iOS replaces that token now and then, usually when the phone restarts. If the Mac has a
+/// relay, it says where in each activity it starts, and from then on this app sends the new
+/// token there itself (sealed with a secret from the pairing code), whenever it gets to run:
+/// when you open it, and when the Mac wakes it with a silent push. Without a relay, the app
+/// says the Mac needs pairing again.
 @MainActor
 final class Pairing: ObservableObject {
+    /// One for the whole app: it has work to do when iOS starts the app in the background,
+    /// with no screen to own it.
+    static let shared = Pairing()
+
     @Published private(set) var startToken: String?
     @Published private(set) var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     @Published private(set) var frequentUpdatesEnabled = ActivityAuthorizationInfo().frequentPushesEnabled
@@ -22,6 +32,15 @@ final class Pairing: ObservableObject {
     /// pushing to the old one. Nothing travels from here to the Mac, so only pairing again hands
     /// the new code over. Stays set until the Mac turns up again.
     @Published private(set) var needsPairingAgain = UserDefaults.standard.bool(forKey: Saved.changed)
+    /// The new code has gone to the relay, where the Mac picks it up: nothing to do by hand.
+    @Published private(set) var sentNewCode = UserDefaults.standard.bool(forKey: Saved.sent)
+    /// The Mac has said where it takes reports, so a new code reaches it without pairing again.
+    @Published private(set) var reply = UserDefaults.standard.string(forKey: Saved.reply).flatMap(Pairing.replyAddress)
+
+    /// The app's ordinary push token, which the Mac wakes it with.
+    private var wakeToken = UserDefaults.standard.string(forKey: Saved.wake)
+    /// Seals what this app reports to the Mac. Made once, and handed over in the pairing code.
+    private let secret: String
 
     private enum Saved {
         static let token = "startToken"
@@ -29,6 +48,11 @@ final class Pairing: ObservableObject {
         /// The activities already on the phone when the code changed: they say nothing about
         /// whether the Mac can still start one.
         static let before = "activitiesBeforeChange"
+        static let sent = "startTokenSent"
+        static let reply = "replyAddress"
+        static let wake = "wakeToken"
+        static let secret = "pairingSecret"
+        static let told = "lastReport"
     }
 
     /// Whose figure the next preview shows. They take turns: Claude, Codex, Antigravity.
@@ -42,7 +66,13 @@ final class Pairing: ObservableObject {
     /// Background time asked of iOS so the preview carries on once you've left the app to watch it.
     private var previewTime = UIBackgroundTaskIdentifier.invalid
 
-    init() {
+    private init() {
+        if let kept = UserDefaults.standard.string(forKey: Saved.secret) {
+            secret = kept
+        } else {
+            secret = PhoneReport.newSecret()
+            UserDefaults.standard.set(secret, forKey: Saved.secret)
+        }
         // A preview that was cut short (the app was closed mid-way) would otherwise linger for hours.
         Task {
             for activity in Activity<ClawdActivityAttributes>.activities where activity.attributes.machine == Self.previewName {
@@ -67,8 +97,12 @@ final class Pairing: ObservableObject {
             }
         }
         #if DEBUG
-        // For screenshots: `-previewPairAgain YES` shows the notice.
-        if UserDefaults.standard.bool(forKey: "previewPairAgain") { needsPairingAgain = true }
+        // For screenshots: `-previewPairAgain YES` shows the notice, and `-previewPairAgain sent`
+        // the one for a code that has gone to the Mac by itself.
+        if let preview = UserDefaults.standard.string(forKey: "previewPairAgain") {
+            needsPairingAgain = true
+            sentNewCode = preview == "sent"
+        }
         #endif
         Task { [weak self] in
             for await enabled in ActivityAuthorizationInfo().activityEnablementUpdates {
@@ -96,35 +130,125 @@ final class Pairing: ObservableObject {
         guard replaced, defaults.data(forKey: MacFeed.saved) != nil else { return }
         defaults.set(Activity<ClawdActivityAttributes>.activities.map(\.id), forKey: Saved.before)
         defaults.set(true, forKey: Saved.changed)
+        defaults.removeObject(forKey: Saved.sent)
         needsPairingAgain = true
+        sentNewCode = false
+        Task { await tellMac() }
+    }
+
+    /// The app's ordinary push token, from iOS at launch.
+    func tookWake(_ data: Data) {
+        let token = data.map { String(format: "%02x", $0) }.joined()
+        guard token != wakeToken else { return }
+        wakeToken = token
+        UserDefaults.standard.set(token, forKey: Saved.wake)
+        Task { await tellMac() }
     }
 
     /// An activity from the Mac that wasn't here when the code changed: the Mac reached this
     /// iPhone after all (it was paired again, or Apple still takes the old code).
     private func heard(_ activity: Activity<ClawdActivityAttributes>) {
         let defaults = UserDefaults.standard
+        guard ![Self.previewName, Self.stillName].contains(activity.attributes.machine) else { return }
+        // Each activity says where the Mac takes reports, if it has a relay.
+        if let address = activity.attributes.reply, address != reply, Self.replyAddress(address) != nil {
+            reply = address
+            defaults.set(address, forKey: Saved.reply)
+            Task { await tellMac() }
+        }
         guard defaults.bool(forKey: Saved.changed),
-              ![Self.previewName, Self.stillName].contains(activity.attributes.machine),
               !(defaults.stringArray(forKey: Saved.before) ?? []).contains(activity.id) else { return }
         defaults.removeObject(forKey: Saved.changed)
         defaults.removeObject(forKey: Saved.before)
+        defaults.removeObject(forKey: Saved.sent)
         needsPairingAgain = false
+        sentNewCode = false
+    }
+
+    // MARK: Reporting to the Mac
+
+    /// Only an https address on a relay's phone inbox (`/p/<64 hex digits>`) is ever posted to.
+    nonisolated private static func replyAddress(_ text: String) -> String? {
+        guard let url = URL(string: text), url.scheme == "https", url.host != nil, url.query == nil,
+              url.fragment == nil, url.user == nil else { return nil }
+        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].isEmpty, parts[1] == "p", parts[2].count == 64,
+              parts[2].allSatisfy(\.isHexDigit) else { return nil }
+        return text
+    }
+
+    /// What the Mac was last told, and when it reached the relay.
+    private struct Told: Codable {
+        var token: String
+        var wake: String?
+        var shown: Int
+        var at: Double
+    }
+
+    private var telling = false
+
+    /// Tells the Mac this iPhone's code and whether its activity is showing, through the relay,
+    /// when there is something it may not know: a new code, or nothing showing. Otherwise only
+    /// a few times a day.
+    func tellMac() async {
+        guard !telling, let reply, let url = URL(string: reply), let token = startToken else { return }
+        let shown = Activity<ClawdActivityAttributes>.activities.filter {
+            ![Self.previewName, Self.stillName].contains($0.attributes.machine)
+                && ($0.activityState == .active || $0.activityState == .stale)
+        }.count
+        let now = Date().timeIntervalSince1970
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: Saved.told), let last = try? JSONDecoder().decode(Told.self, from: data),
+           last.token == token, last.wake == wakeToken {
+            // Nothing new. With nothing showing, the Mac may want to put the figure back: say so,
+            // though not over and over.
+            let quiet = now - last.at
+            if shown > 0 ? quiet < 6 * 3600 : quiet < 60 { return }
+        }
+        let report = PhoneReport(token: token, wake: wakeToken, shown: shown, at: now)
+        guard let body = report.sealed(with: secret) else { return }
+        telling = true
+        defer { telling = false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = Data(body.utf8)
+        request.timeoutInterval = 10
+        request.setValue("text/plain", forHTTPHeaderField: "content-type")
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        if let data = try? JSONEncoder().encode(Told(token: token, wake: wakeToken, shown: shown, at: now)) {
+            defaults.set(data, forKey: Saved.told)
+        }
+        if needsPairingAgain, token == startToken {
+            sentNewCode = true
+            defaults.set(true, forKey: Saved.sent)
+        }
+    }
+
+    /// The Mac has woken the app with a silent push, to ask. After a restart of the phone iOS
+    /// issues the new code a moment into the launch, so give it that moment first.
+    func answerMac() async {
+        try? await Task.sleep(for: .seconds(4))
+        await tellMac()
     }
 
     /// `clawd-island:` followed by base64 JSON: the token plus which app and push
     /// environment it belongs to, read from this build so nothing is typed by hand.
-    /// Version 2 tells the Mac this app can show the figure resting between turns.
+    /// Version 2 tells the Mac this app can show the figure resting between turns. Version 3
+    /// adds the secret that seals this app's reports to the Mac, and the token that wakes it.
     var pairingCode: String? {
         guard let startToken else { return nil }
         let info = Bundle.main.infoDictionary ?? [:]
-        let payload: [String: Any] = [
-            "v": 2,
+        var payload: [String: Any] = [
+            "v": 3,
             "token": startToken,
             "bundle": Bundle.main.bundleIdentifier ?? "",
             "team": info["ClawdTeamID"] as? String ?? "",
             "environment": info["ClawdAPNsEnvironment"] as? String ?? "development",
             "device": UIDevice.current.name,
+            "secret": secret,
         ]
+        if let wakeToken { payload["wake"] = wakeToken }
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return nil }
         return "clawd-island:" + data.base64EncodedString()
     }

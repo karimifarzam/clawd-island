@@ -19,12 +19,15 @@ targets:
   ClawdIsland:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    # PhoneReport.swift is the Mac app's too, so that what this app seals the Mac opens.
+    sources: [App, Shared, ../Sources/PhoneReport.swift]
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Clawd Island
         UILaunchScreen: {}
+        # The Mac wakes the app with a silent push, so it can send its pairing code after a restart.
+        UIBackgroundModes: [remote-notification]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # Lets this app show Live Activities, and receive updates more often than the default budget.
         NSSupportsLiveActivities: true

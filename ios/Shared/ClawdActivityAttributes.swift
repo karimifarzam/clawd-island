@@ -44,6 +44,9 @@ struct ClawdActivityAttributes: ActivityAttributes {
 
     /// The Mac this activity is reporting from.
     var machine: String
+    /// Where on your relay the app reports back to the Mac (its pairing code, after iOS has
+    /// replaced it). Missing from a Mac without a relay, and from older Macs.
+    var reply: String? = nil
 }
 
 extension ClawdActivityAttributes.ContentState {

@@ -1,9 +1,37 @@
 import SwiftUI
 import UIKit
 
+/// What iOS tells the app outside any screen: its push token, and the Mac's silent pushes.
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // In a background launch no screen is made, and iOS issues the pairing code only to an
+        // app that is listening for it.
+        _ = Pairing.shared
+        application.registerForRemoteNotifications()  // silent pushes need no permission
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Pairing.shared.tookWake(deviceToken)
+    }
+
+    /// The Mac asking, with a silent push, for this iPhone's pairing code and whether its
+    /// activity is showing. iOS allows the app about half a minute.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        Task { @MainActor in
+            await Pairing.shared.answerMac()
+            completionHandler(.newData)
+        }
+    }
+}
+
 @main
 struct ClawdIslandApp: App {
-    @StateObject private var pairing = Pairing()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var pairing = Pairing.shared
     @StateObject private var feed = MacFeed()
 
     var body: some Scene {
@@ -43,7 +71,9 @@ struct ContentView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    if pairing.needsPairingAgain { pairAgain }
+                    if pairing.needsPairingAgain {
+                        if pairing.sentNewCode { newCodeSent } else { pairAgain }
+                    }
                     if let report = feed.report {
                         SessionsBoard(report: report, live: feed.live)
                         if !pairing.activitiesEnabled { activitiesOff }
@@ -75,8 +105,11 @@ struct ContentView: View {
             .background(Palette.paper.ignoresSafeArea())
             .foregroundStyle(Palette.ink)
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { feed.refresh() }
+                guard phase == .active else { return }
+                feed.refresh()
+                Task { await pairing.tellMac() }
             }
+            .task { await pairing.tellMac() }
             .task {
                 // Updates arrive as they come, but look again now and then in case one slipped by.
                 while !Task.isCancelled {
@@ -156,6 +189,12 @@ struct ContentView: View {
             }
 
             step(2, "On your Mac, right-click Clawd and choose Pair iPhone from Clipboard.")
+            if pairing.reply != nil {
+                Text("Your Mac has a relay, so you only pair once: when iOS gives this iPhone a new code, as it does after a restart, the app sends it to the Mac itself.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.graphite)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him while he rests to open Claude Code, and open this app to see every session on your Mac.")
         }
     }
@@ -189,6 +228,12 @@ struct ContentView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.amber.opacity(0.22)))
+    }
+
+    /// The same, with a relay: the app has sent the new code on, and the Mac does the rest.
+    private var newCodeSent: some View {
+        notice("New pairing code sent to your Mac",
+               "iOS gave this iPhone a new pairing code, as it does now and then, often after a restart. It has gone to your Mac through your relay, and Clawd is back once the Mac has it: in a moment if it is awake and online. If he stays away, pair by hand under Pairing and preview.")
     }
 
     private var preview: some View {
