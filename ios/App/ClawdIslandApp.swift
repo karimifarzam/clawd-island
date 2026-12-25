@@ -41,27 +41,14 @@ struct ClawdIslandApp: App {
                 .environmentObject(pairing)
                 .environmentObject(feed)
                 .preferredColorScheme(.light)
-                .onOpenURL(perform: passOn)
         }
-    }
-
-    /// A tap on Clawd's Live Activity can only open this app, so it arrives here as
-    /// clawdisland://open?to=<link> and goes straight on to the session on claude.ai, which opens
-    /// in the Claude app if that takes claude.ai links, otherwise in Safari. Its "3 sessions" line
-    /// sends clawdisland://sessions, which needs nothing more: the list is the app's first screen.
-    private func passOn(_ url: URL) {
-        guard url.scheme == ClawdActivityAttributes.ContentState.scheme, url.host == "open",
-              let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                  .queryItems?.first(where: { $0.name == "to" })?.value,
-              let target = URL(string: to),
-              ClawdActivityAttributes.ContentState.isSessionLink(target) else { return }
-        UIApplication.shared.open(target)
     }
 }
 
 /// The whole app is one screen. Once the Mac has been heard from, it lists every session open
 /// there; pairing and the preview fold away underneath. Before that, it's what this is, how to
-/// pair it with the Mac, and a preview.
+/// pair it with the Mac, and a preview. A tap on the Live Activity (clawdisland://sessions) opens
+/// the app here and goes no further; a cloud session's card goes on to claude.ai.
 struct ContentView: View {
     @EnvironmentObject private var pairing: Pairing
     @EnvironmentObject private var feed: MacFeed
@@ -196,7 +183,7 @@ struct ContentView: View {
                     .foregroundStyle(Palette.graphite)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him while he rests to open Claude Code, and open this app to see every session on your Mac.")
+            step(3, "That’s it. Clawd rests in the island and comes to life whenever Claude has been working for a little while, or needs you. Codex and Antigravity bring figures of their own. Tap him to come here and see every session on your Mac.")
         }
     }
 

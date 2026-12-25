@@ -294,9 +294,9 @@ final class Pairing: ObservableObject {
             (4, state("waiting", "Needs your permission", "Run the full test suite", done: 1, beat: 3)),
             (3, state("working", "Run the full suite", "Running the test suite", done: 2, beat: 4)),
             (4, state("done", "Done", "Finished in 17s · 9 tool calls", done: 3, beat: 5, took: 17)),
-            (5, ClawdActivityAttributes.ContentState(phase: "resting", headline: "All quiet", detail: "Tap to open Claude Code", project: "Your Mac",
+            (5, ClawdActivityAttributes.ContentState(phase: "resting", headline: "All quiet", detail: "Tap to see your sessions", project: "Your Mac",
                                                      stepsDone: 0, stepsTotal: 0, startedAt: 0, finishedAfter: 0, beat: 6,
-                                                     link: "https://claude.ai/code", agent: agent.rawValue)),
+                                                     agent: agent.rawValue)),
         ]
 
         Task {
@@ -336,10 +336,10 @@ final class Pairing: ObservableObject {
         let now = Date().timeIntervalSince1970
         let state = ClawdActivityAttributes.ContentState(
             phase: phase, headline: resting ? "All quiet" : "Fix the date parser",
-            detail: resting ? "Tap to open Claude Code" : "Editing DateParser.swift",
+            detail: resting ? "Tap to see your sessions" : "Editing DateParser.swift",
             project: resting ? "Your Mac" : "my-app", stepsDone: resting ? 0 : 1, stepsTotal: resting ? 0 : 3,
             startedAt: resting ? 0 : now - 42, finishedAfter: 0, beat: 1,
-            link: "https://claude.ai/code", agent: agent,
+            agent: agent,
             sessions: sessions ? Self.sampleSessions(now: now) : nil, sentAt: now - 6)
         do {
             _ = try Activity.request(attributes: ClawdActivityAttributes(machine: Self.stillName),

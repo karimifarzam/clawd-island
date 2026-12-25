@@ -160,6 +160,6 @@ extension ClawdActivityAttributes.ContentState {
         return line
     }
 
-    /// Opens the app on its list of sessions.
+    /// Opens the app, whose first screen is the list of sessions. Any tap on the activity does.
     static let sessionsURL = URL(string: "\(scheme)://sessions")!
 }
