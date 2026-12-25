@@ -12,8 +12,6 @@ struct PhoneState: Equatable {
     var stepsTotal: Int
     var startedAt: Double
     var finishedAfter: Double
-    /// Where a tap on the phone's activity takes you. Empty: it just opens the iPhone app.
-    var link = ""
     /// Whose session it is: named in the alerts, and sent so the phone can draw that agent's figure.
     var agent = Agent.claude
     /// Every session open on this Mac, for the phone's app to list: not only the one above.
@@ -22,8 +20,7 @@ struct PhoneState: Equatable {
     /// Sessions open beyond those listed, which there wasn't room for.
     var moreSessions = 0
 
-    /// Claude Code on claude.ai, where a session from this Mac is listed if Remote Control is
-    /// on for it. The phone can't reach a session on this Mac any other way.
+    /// Claude Code on claude.ai.
     static let claudeCodeLink = "https://claude.ai/code"
 
     init(phase: String, headline: String, detail: String, project: String,
@@ -56,19 +53,13 @@ struct PhoneState: Equatable {
         } else {
             finishedAfter = 0
         }
-        // A cloud session opens itself on claude.ai; one on this Mac can only point there. Codex
-        // and Antigravity sessions have nowhere to go on the phone, so a tap opens the app.
         agent = s.agent
-        if s.agent == .claude {
-            link = SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? Self.claudeCodeLink
-        }
     }
 
-    /// Between turns: the figure of whoever was at work last, resting on its own. A tap opens Claude Code.
+    /// Between turns: the figure of whoever was at work last, resting on its own.
     static func resting(_ agent: Agent, on machine: String) -> PhoneState {
-        var state = PhoneState(phase: "resting", headline: "All quiet", detail: "Tap to open Claude Code", project: machine)
+        var state = PhoneState(phase: "resting", headline: "All quiet", detail: "Tap to see your sessions", project: machine)
         state.agent = agent
-        state.link = claudeCodeLink
         return state
     }
 
@@ -99,6 +90,8 @@ struct PhoneState: Equatable {
     }
 
     func json(beat: Int) -> [String: Any] {
+        // No "link": an iPhone app from before the tap always opened the app would follow it to
+        // claude.ai. Each cloud session in the list has its own, for a tap on its card.
         var json: [String: Any] = [
             "phase": phase, "headline": headline, "detail": detail, "project": project,
             "stepsDone": stepsDone, "stepsTotal": stepsTotal,
@@ -106,7 +99,6 @@ struct PhoneState: Equatable {
             "agent": agent.rawValue,
             // So the phone's app can say how long ago it heard from this Mac.
             "sentAt": Int(Date().timeIntervalSince1970)]
-        if !link.isEmpty { json["link"] = link }
         if let sessions {
             json["sessions"] = sessions.map(\.json)
             if moreSessions > 0 { json["moreSessions"] = moreSessions }
@@ -443,7 +435,6 @@ final class PhoneBridge {
         var first = PhoneState(phase: "working", headline: "Test from \(Self.machine)", detail: "Checking the connection",
                                project: "Clawd Island", stepsDone: 0, stepsTotal: 2, startedAt: start)
         first.agent = agent
-        if agent == .claude { first.link = PhoneState.claudeCodeLink }  // so a tap on the test can be tried too
         guard let started = launch(first, title: "Clawd Island", text: "Test from \(Self.machine).") else { return }
         scheduleFinish(after: 20)
         Task {
@@ -667,7 +658,7 @@ final class PhoneBridge {
     }
 
     private func startResting(_ state: PhoneState) {
-        guard let started = launch(state, title: "Clawd Island", text: "Resting here until there's news. Tap to open Claude Code.") else { return }
+        guard let started = launch(state, title: "Clawd Island", text: "Resting here until there's news. Tap to see your sessions.") else { return }
         Task {
             do {
                 try await started.value
