@@ -82,15 +82,15 @@ It removes the login item, the app, the hooks (from Claude Code, Codex and Antig
 
 Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wherever you are, as long as the Mac is awake and online.
 
-- Between turns he rests in the phone's island, asleep, with nothing on the right, just as on the Mac. It's Clawd to begin with, and afterwards the figure of whichever agent was at work last. **Tap** him then to open Claude Code on claude.ai. He rests on the Lock Screen too; to have him leave between turns instead, switch off **Keep Clawd on iPhone Between Turns** in the island's right-click menu.
+- Between turns he rests in the phone's island, asleep, with nothing on the right, just as on the Mac. It's Clawd to begin with, and afterwards the figure of whichever agent was at work last. He rests on the Lock Screen too; to have him leave between turns instead, switch off **Keep Clawd on iPhone Between Turns** in the island's right-click menu.
 - He comes to life once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
 - "Needs you" and "Done" light up the phone with a sound, and say whose session it is ("Codex needs you", "Antigravity is done").
 - Codex and Antigravity sessions show figures of their own: Gemini's sparkle for Antigravity, and for Codex a small terminal, because your pet's picture can't travel in a push.
 - Two minutes after the turn finishes, he goes back to resting.
 - iOS ends a Live Activity after eight hours. The Mac starts him afresh before then, but only while you're using it, because a start lights up the phone: after a night away he's back when you are.
-- **Tap** him to go to the session. A cloud session opens on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. A session on your Mac can't be opened from the phone, so the tap opens Claude Code on claude.ai instead, where the session is listed if Remote Control is on for it. (A tap can only open the Clawd Island app, which passes the link straight on.)
+- **Tap** him, at work or at rest, in the island or on the Lock Screen, to open the Clawd Island app on its list of sessions.
 - A Live Activity can't loop an animation, so on iPhone Clawd changes pose each time an update arrives instead of marching.
-- **Open the Clawd Island app** to keep an eye on every session on your Mac, not just the one in the island. Each shows its figure, what it's doing or what it needs from you, how long it has been at it, and how far through its plan it is (tap the bar for the steps). Tap a cloud session's card to go straight to it on claude.ai. Sessions that need you come first, then the ones at work, then finished and quiet ones. With more than one session open, the expanded island and the Lock Screen say how many ("3 sessions · 1 needs you"), and that line opens the list.
+- **The Clawd Island app** keeps an eye on every session on your Mac, not just the one in the island. Each shows its figure, what it's doing or what it needs from you, how long it has been at it, and how far through its plan it is (tap the bar for the steps). Tap a cloud session's card to go to it on claude.ai: in the Claude app if it takes claude.ai links, otherwise in Safari. **Open Claude Code**, below the list, opens claude.ai/code, where a session on your Mac is listed if Remote Control is on for it. Sessions that need you come first, then the ones at work, then finished and quiet ones. With more than one session open, the expanded island and the Lock Screen say how many ("3 sessions · 1 needs you").
 
 ### What you need
 
@@ -229,12 +229,11 @@ defaults write local.clawd.island overhang 2
 - An Antigravity conversation outside a project has no folder, so the island calls it "Antigravity".
 - Codex's hooks only run once you've trusted them in Codex (`/hooks`).
 - A Codex pet kept in your ChatGPT account can be shown only after the Codex app has shown it on this Mac, which is when its artwork is downloaded. The island never downloads anything itself.
-- On iPhone, a Codex session shows a small terminal rather than your pet, and a tap on a Codex or Antigravity session only opens the Clawd Island app.
+- On iPhone, a Codex session shows a small terminal rather than your pet, and the card of a Codex or Antigravity session has nowhere to go when tapped.
 - A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
-- On iPhone, a tap opens only cloud sessions themselves. For a session on your Mac it opens Claude Code on claude.ai, and the session is there only if Remote Control is on for it.
+- On iPhone, only the cards of cloud sessions open the session itself. For one on your Mac, **Open Claude Code** opens claude.ai/code, and the session is there only if Remote Control is on for it.
 - On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.
-- On iPhone, the resting figure can only open Claude Code: Codex and Antigravity have nowhere to go on the phone.
 - On iPhone, the list of sessions is for watching: nothing goes back to the Mac, so you can't answer a permission prompt or send a message from it. Open a cloud session on claude.ai for that. It is as fresh as the last push ("needs you" and "done" at once, other news within seconds, the rest within a minute), and while no activity is up (swiped away, or resting switched off between turns) it shows the last list it got.
 - This is an overlay window, not a real Live Activity: the macOS 27.2 SDK does not offer ActivityKit to Mac apps.
 
