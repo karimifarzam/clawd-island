@@ -30,8 +30,9 @@ struct SessionSummary: Codable, Hashable, Identifiable {
     var since: Double
     /// The session on claude.ai, for one in Claude's cloud.
     var link: String?
-    /// Some of the plan, around the step in flight: the number of the first step listed (from 0),
-    /// each step's mark (c done, i in progress, p to do), and their titles.
+    /// The plan: each step's mark (c done, i in progress, p to do) and title. All of it, unless the
+    /// push had no room (or came from an older Mac, which sent six steps at most). Then it is a
+    /// stretch around the step in flight, and `firstStep` the number of the first one (from 0).
     var firstStep: Int
     var stepMarks: String
     var stepTitles: [String]
@@ -119,7 +120,7 @@ extension SessionSummary {
         }
     }
 
-    /// Where a tap on its card goes: the session on claude.ai, if it's in Claude's cloud.
+    /// Where "Open in Claude" on its card goes: the session on claude.ai, if it's in Claude's cloud.
     var sessionURL: URL? {
         guard let link, let url = URL(string: link), ClawdActivityAttributes.ContentState.isSessionLink(url) else { return nil }
         return url

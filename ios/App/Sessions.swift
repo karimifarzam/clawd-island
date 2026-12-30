@@ -98,7 +98,7 @@ struct SessionsBoard: View {
 
     var body: some View {
         let sessions = self.sessions
-        let planShown = sessions.first { !$0.stepTitles.isEmpty && !$0.isIdle }?.id
+        let firstOpen = sessions.first { !$0.stepTitles.isEmpty && !$0.isIdle }?.id
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Sessions")
@@ -116,7 +116,7 @@ struct SessionsBoard: View {
                 quiet
             } else {
                 ForEach(sessions) { session in
-                    SessionCard(session: session, live: live, heard: report.heard, showsPlan: session.id == planShown)
+                    SessionCard(session: session, live: live, heard: report.heard, expanded: session.id == firstOpen)
                 }
             }
             if let more = state.moreSessions, more > 0 {
@@ -243,30 +243,62 @@ struct SessionCard: View {
     /// The list is up to date: clocks run. Otherwise they stop where the Mac last left them.
     let live: Bool
     let heard: Date
-    @State private var showsPlan: Bool
+    @State private var expanded: Bool
 
-    init(session: SessionSummary, live: Bool, heard: Date, showsPlan: Bool = false) {
+    init(session: SessionSummary, live: Bool, heard: Date, expanded: Bool = false) {
         self.session = session
         self.live = live
         self.heard = heard
-        _showsPlan = State(initialValue: showsPlan)
-    }
-
-    /// A card for a session in Claude's cloud opens it on claude.ai (in the Claude app, if that
-    /// takes claude.ai links) when tapped. The plan's bar still just shows the steps.
-    var body: some View {
-        if let url = session.sessionURL {
-            Button { openURL(url) } label: { card }
-                .buttonStyle(CardPress())
-                .accessibilityHint("Opens this session on claude.ai")
-        } else {
-            card
-        }
+        _expanded = State(initialValue: expanded)
     }
 
     @Environment(\.openURL) private var openURL
 
-    private var card: some View {
+    /// A tap on the card opens and closes its list of tasks. A session in Claude's cloud has a
+    /// button of its own underneath, to go to it on claude.ai (in the Claude app, if that takes
+    /// claude.ai links).
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+            } label: {
+                summary
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CardPress())
+            .accessibilityHint(expanded ? "Hides its tasks" : "Shows its tasks")
+
+            if expanded {
+                TaskList(session: session)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .transition(.opacity)
+            }
+
+            if let url = session.sessionURL {
+                Rectangle().fill(Palette.ink.opacity(0.08)).frame(height: 1)
+                Button { openURL(url) } label: {
+                    HStack {
+                        Text("Open in Claude")
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                    }
+                    .font(.system(size: 15, weight: .medium))
+                    .padding(.horizontal, 16)
+                    .frame(height: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CardPress())
+                .accessibilityHint("Opens this session on claude.ai")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Card(highlight: session.needsYou ? Palette.amber : nil))
+    }
+
+    private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
                 FigureTile(session: session, moving: live)
@@ -274,17 +306,26 @@ struct SessionCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(session.name.isEmpty ? session.who.name : session.name)
                             .font(.system(size: 17, weight: .semibold))
+                            .multilineTextAlignment(.leading)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         PhaseTag(session: session)
                     }
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(meta(now: context.date))
-                            .font(.system(size: 14))
-                            .monospacedDigit()
+                    HStack(spacing: 8) {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(meta(now: context.date))
+                                .font(.system(size: 14))
+                                .monospacedDigit()
+                                .foregroundStyle(Palette.graphite)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Palette.graphite)
-                            .lineLimit(1)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                            .accessibilityHidden(true)
                     }
                 }
             }
@@ -294,6 +335,7 @@ struct SessionCard: View {
                     Text(session.headline)
                         .font(.system(size: 16, weight: session.needsYou ? .semibold : .medium))
                         .foregroundStyle(session.needsYou ? Palette.amberInk : Palette.ink)
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     if !session.detail.isEmpty {
                         Text(session.detail)
@@ -307,16 +349,13 @@ struct SessionCard: View {
                 Text(session.detail)
                     .font(.system(size: 15))
                     .foregroundStyle(Palette.greenInk)
+                    .multilineTextAlignment(.leading)
             }
 
-            if let progress = session.progress, !session.isIdle {
-                plan(progress)
+            if let progress = session.progress, !session.isIdle || expanded {
+                planBar(progress)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Card(highlight: session.needsYou ? Palette.amber : nil))
-        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     /// Folder, agent, and the time that matters for where it is: how long it has been at work,
@@ -346,83 +385,81 @@ struct SessionCard: View {
         return "\(s / 86400)d"
     }
 
-    @ViewBuilder
-    private func plan(_ progress: Double) -> some View {
-        let finished = session.isDone && session.stepsDone >= session.stepsTotal
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) { showsPlan.toggle() }
-            } label: {
-                HStack(spacing: 10) {
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Palette.ink.opacity(0.08))
-                            Capsule().fill(finished ? Palette.green : Palette.onPaper(session.who))
-                                .frame(width: max(6, proxy.size.width * progress))
-                        }
-                    }
-                    .frame(height: 6)
-                    Text("\(session.stepsDone) of \(session.stepsTotal) done")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Palette.graphite)
-                        .fixedSize()
-                    if !session.stepTitles.isEmpty {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Palette.graphite)
-                            .rotationEffect(.degrees(showsPlan ? 180 : 0))
-                    }
+    private func planBar(_ progress: Double) -> some View {
+        let finished = session.stepsDone >= session.stepsTotal && !session.isBusy
+        return HStack(spacing: 10) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Palette.ink.opacity(0.08))
+                    Capsule().fill(finished ? Palette.green : Palette.onPaper(session.who))
+                        .frame(width: max(6, proxy.size.width * progress))
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(session.stepTitles.isEmpty)
-            .accessibilityLabel("Plan: \(session.stepsDone) of \(session.stepsTotal) steps done")
-
-            if showsPlan, !session.stepTitles.isEmpty {
-                PlanList(session: session)
-                    .transition(.opacity)
-            }
+            .frame(height: 6)
+            Text("\(session.stepsDone) of \(session.stepsTotal) done")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Palette.graphite)
+                .fixedSize()
         }
     }
 }
 
-/// The plan's steps around the one in flight, with how many come before and after.
-private struct PlanList: View {
+/// Every task in the session's plan, and where it has got to. If the Mac had no room to send them
+/// all, those around the one in flight, with how many come before and after.
+private struct TaskList: View {
     let session: SessionSummary
 
     var body: some View {
         let steps = session.steps
         let after = session.stepsTotal - session.firstStep - steps.count
         VStack(alignment: .leading, spacing: 8) {
-            if session.firstStep > 0 {
-                Text("\(session.firstStep) earlier step\(session.firstStep == 1 ? "" : "s") done")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.graphite)
-            }
-            ForEach(steps.indices, id: \.self) { i in
-                let step = steps[i]
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: Self.symbol(step.mark))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Self.tint(step.mark, session.who))
-                        .frame(width: 18)
-                    Text(step.title)
-                        .font(.system(size: 15, weight: step.mark == "i" ? .semibold : .regular))
-                        .foregroundStyle(step.mark == "c" ? Palette.graphite : Palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
+            if steps.isEmpty {
+                note(session.stepsTotal > 0
+                    ? "Your Mac had no room for these tasks in its last update. They come back when fewer sessions are open."
+                    : "\(session.who.name) hasn’t made a task list in this session.")
+            } else {
+                if session.firstStep > 0 {
+                    note("\(session.firstStep) earlier task\(session.firstStep == 1 ? "" : "s") not shown")
                 }
-            }
-            if after > 0 {
-                Text("\(after) more to come")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.graphite)
+                ForEach(steps.indices, id: \.self) { i in
+                    let step = steps[i]
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: Self.symbol(step.mark))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Self.tint(step.mark, session.who))
+                            .frame(width: 18)
+                        Text(step.title)
+                            .font(.system(size: 15, weight: step.mark == "i" ? .semibold : .regular))
+                            .foregroundStyle(step.mark == "c" ? Palette.graphite : Palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(step.title), \(Self.spoken(step.mark))")
+                }
+                if after > 0 {
+                    note("\(after) later task\(after == 1 ? "" : "s") not shown")
+                }
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.ink.opacity(0.035)))
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.graphite)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private static func spoken(_ mark: Character) -> String {
+        switch mark {
+        case "c": return "done"
+        case "i": return "in progress"
+        default: return "to do"
+        }
     }
 
     private static func symbol(_ mark: Character) -> String {
@@ -504,12 +541,11 @@ struct FigureTile: View {
     }
 }
 
-/// A card that opens its session gives a little under the finger.
+/// A card's buttons dim a little under the finger.
 private struct CardPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .opacity(configuration.isPressed ? 0.6 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
