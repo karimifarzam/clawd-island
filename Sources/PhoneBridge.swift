@@ -12,6 +12,9 @@ struct PhoneState: Equatable {
     var stepsTotal: Int
     var startedAt: Double
     var finishedAfter: Double
+    /// The session on claude.ai, for a tap on the phone's activity when it is the only one open.
+    /// Empty: there is nowhere to go but the iPhone app.
+    var link = ""
     /// Whose session it is: named in the alerts, and sent so the phone can draw that agent's figure.
     var agent = Agent.claude
     /// Every session open on this Mac, for the phone's app to list: not only the one above.
@@ -20,7 +23,8 @@ struct PhoneState: Equatable {
     /// Sessions open beyond those listed, which there wasn't room for.
     var moreSessions = 0
 
-    /// Claude Code on claude.ai.
+    /// Claude Code on claude.ai, where a session from this Mac is listed if Remote Control is
+    /// on for it. The phone can't reach a session on this Mac any other way.
     static let claudeCodeLink = "https://claude.ai/code"
 
     init(phase: String, headline: String, detail: String, project: String,
@@ -53,7 +57,12 @@ struct PhoneState: Equatable {
         } else {
             finishedAfter = 0
         }
+        // A cloud session opens itself on claude.ai; one on this Mac can only point there. Codex
+        // and Antigravity sessions have nowhere to go on the phone.
         agent = s.agent
+        if s.agent == .claude {
+            link = SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? Self.claudeCodeLink
+        }
     }
 
     /// Between turns: the figure of whoever was at work last, resting on its own.
@@ -90,8 +99,6 @@ struct PhoneState: Equatable {
     }
 
     func json(beat: Int) -> [String: Any] {
-        // No "link": an iPhone app from before the tap always opened the app would follow it to
-        // claude.ai. Each cloud session in the list has its own, for a tap on its card.
         var json: [String: Any] = [
             "phase": phase, "headline": headline, "detail": detail, "project": project,
             "stepsDone": stepsDone, "stepsTotal": stepsTotal,
@@ -99,6 +106,9 @@ struct PhoneState: Equatable {
             "agent": agent.rawValue,
             // So the phone's app can say how long ago it heard from this Mac.
             "sentAt": Int(Date().timeIntervalSince1970)]
+        // Only with this session alone: with more, a tap opens the iPhone app's list to choose from.
+        // (Any iPhone app opens itself when there is no link; older ones follow one they're sent.)
+        if !link.isEmpty, (sessions ?? []).count + moreSessions <= 1 { json["link"] = link }
         if let sessions {
             json["sessions"] = sessions.map(\.json)
             if moreSessions > 0 { json["moreSessions"] = moreSessions }
