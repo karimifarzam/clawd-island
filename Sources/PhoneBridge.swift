@@ -82,11 +82,23 @@ struct PhoneState: Equatable {
             .sorted() + ["+\(moreSessions)"]
     }
 
-    /// Makes the list of sessions smaller, for a push that would otherwise be too big: the steps
-    /// of the least pressing session that lists any go first, then the least pressing sessions.
-    /// False once there's nothing left to take.
-    mutating func shed() -> Bool {
+    /// Makes the list of sessions smaller, for a push that is `excess` bytes too big. Long step
+    /// titles are cut first, then the longest plans lose the steps farthest from the one in
+    /// flight. Only when every plan is down to a few steps do whole plans go, the least pressing
+    /// session's first, and then the least pressing sessions. False once there's nothing left to take.
+    mutating func shed(_ excess: Int) -> Bool {
         guard var list = sessions, !list.isEmpty else { return false }
+        var saved = 0
+        for i in list.indices.reversed() where saved < excess { saved += list[i].shortenTitles() }
+        while saved < excess,
+              let i = list.indices.reversed().filter({ list[$0].stepTitles.count > PhoneSession.stepWindow })
+                  .max(by: { list[$0].stepTitles.count < list[$1].stepTitles.count }) {
+            saved += list[i].dropFarthestStep()
+        }
+        if saved > 0 {
+            sessions = list
+            return true
+        }
         if let i = list.lastIndex(where: { !$0.stepTitles.isEmpty }) {
             list[i].stepTitles = []
             list[i].stepMarks = ""
@@ -140,14 +152,18 @@ struct PhoneSession: Equatable {
     var since: Int
     /// The session on claude.ai, for a cloud session.
     var link: String
-    /// Some of the plan, around the step in flight: where that stretch starts, each step's mark
-    /// (c done, i in progress, p to do) and title.
+    /// The plan, each step's mark (c done, i in progress, p to do) and title: all of it, unless the
+    /// push has no room (see `PhoneState.shed`). Then it is a stretch around the step in flight,
+    /// starting at `firstStep`.
     var firstStep: Int
     var stepMarks: String
     var stepTitles: [String]
+    /// The step in flight, or the next one, or the last. Not sent.
+    private var focus: Int
 
-    /// At most this many steps of a plan go to the phone.
+    /// A plan is cut down to no fewer steps than this before other things give way.
     static let stepWindow = 6
+    private static let titleLength = 80, shortTitleLength = 40
 
     init(_ s: Session) {
         id = String(s.id.suffix(12))
@@ -174,19 +190,49 @@ struct PhoneSession: Equatable {
         since = Int(s.phaseSince.timeIntervalSince1970)
         link = s.agent == .claude ? SessionStore.cloudLinks(s.remoteSession)?.web.absoluteString ?? "" : ""
 
-        // The step before the one in flight, that one, and what comes next.
         let steps = s.steps
-        let focus = s.currentIndex ?? steps.firstIndex { $0.status == .pending } ?? steps.count - 1
-        firstStep = max(0, min(focus - 1, steps.count - Self.stepWindow))
-        let shown = steps.dropFirst(firstStep).prefix(Self.stepWindow)
-        stepMarks = String(shown.map { step -> Character in
+        focus = s.currentIndex ?? steps.firstIndex { $0.status == .pending } ?? steps.count - 1
+        firstStep = 0
+        stepMarks = String(steps.map { step -> Character in
             switch step.status {
             case .completed: return "c"
             case .inProgress: return "i"
             case .pending: return "p"
             }
         })
-        stepTitles = shown.map { String($0.title.prefix(40)) }
+        stepTitles = steps.map { Self.cut($0.title, to: Self.titleLength) }
+    }
+
+    private static func cut(_ title: String, to length: Int) -> String {
+        title.count > length ? String(title.prefix(length - 1)) + "…" : title
+    }
+
+    /// Cuts long step titles short. Returns how many bytes that takes off, about.
+    mutating func shortenTitles() -> Int {
+        var saved = 0
+        // A few characters over isn't worth it: the ellipsis takes three bytes itself.
+        for i in stepTitles.indices where stepTitles[i].count > Self.shortTitleLength + 4 {
+            let short = Self.cut(stepTitles[i], to: Self.shortTitleLength)
+            saved += stepTitles[i].utf8.count - short.utf8.count
+            stepTitles[i] = short
+        }
+        return saved
+    }
+
+    /// Leaves out one step: the earliest, up to the one before the step in flight, and after that
+    /// the last. Returns how many bytes that takes off, about.
+    mutating func dropFarthestStep() -> Int {
+        guard !stepTitles.isEmpty else { return 0 }
+        let title: String
+        if firstStep < focus - 1 {
+            title = stepTitles.removeFirst()
+            stepMarks.removeFirst()
+            firstStep += 1
+        } else {
+            title = stepTitles.removeLast()
+            stepMarks.removeLast()
+        }
+        return title.utf8.count + 4  // its quotes, comma and mark
     }
 
     /// The sessions to list on the phone, most pressing first: those mid-turn or just finished,
@@ -845,7 +891,7 @@ final class PhoneBridge {
         var state = state
         while true {
             guard let data = try? JSONSerialization.data(withJSONObject: ["aps": aps(state)]) else { return nil }
-            if data.count <= Self.payloadLimit || !state.shed() { return data }
+            if data.count <= Self.payloadLimit || !state.shed(data.count - Self.payloadLimit) { return data }
         }
     }
 
