@@ -32,7 +32,7 @@ targets:
         # Lets this app show Live Activities, and receive updates more often than the default budget.
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
-        # A tap on the Live Activity arrives as clawdisland://sessions.
+        # A tap on the Live Activity arrives as clawdisland://sessions, or clawdisland://open?to=<session link>.
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
             CFBundleURLSchemes: [clawdisland]

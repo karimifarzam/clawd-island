@@ -26,8 +26,9 @@ struct ClawdActivityAttributes: ActivityAttributes {
         var finishedAfter: Double
         /// Counts up with every update, so Clawd can change pose between them.
         var beat: Int
-        /// The session on claude.ai, from older Macs that send no list of sessions: where a tap on
-        /// its card in the app goes. (A tap on the activity itself always opens the app.)
+        /// Where a tap goes when this is the only session open: the session on claude.ai
+        /// (https://claude.ai/code/<id>) for a cloud session, or https://claude.ai/code for one
+        /// on the Mac. Missing with more than one open, and for Codex and Antigravity.
         var link: String? = nil
         /// Whose session it is: "claude", "codex" or "antigravity". Each has its own figure.
         /// Missing from older Macs' pushes, which only knew Claude.
@@ -89,9 +90,22 @@ extension ClawdActivityAttributes.ContentState {
         return "\(s / 3600)h \((s % 3600) / 60)m"
     }
 
+    /// What the activity opens when tapped. With more than one session open, or none at work, the
+    /// app, on its list of sessions. With just the one, that session: a tap can only open this app,
+    /// so the link rides along in a clawdisland:// URL and the app passes it on (see `ClawdIslandApp`).
+    var tapURL: URL {
+        guard kind != .resting, openSessions <= 1,
+              let link, let target = URL(string: link), Self.isSessionLink(target) else { return Self.sessionsURL }
+        var url = URLComponents()
+        url.scheme = Self.scheme
+        url.host = "open"
+        url.queryItems = [URLQueryItem(name: "to", value: target.absoluteString)]
+        return url.url ?? Self.sessionsURL
+    }
+
     static let scheme = "clawdisland"
 
-    /// Only Claude Code on claude.ai, or one session there, is ever opened from a session's card.
+    /// Only Claude Code on claude.ai, or one session there, is ever opened from a tap.
     static func isSessionLink(_ url: URL) -> Bool {
         guard url.scheme == "https", url.host == "claude.ai", url.query == nil, url.fragment == nil,
               url.user == nil, url.port == nil else { return false }

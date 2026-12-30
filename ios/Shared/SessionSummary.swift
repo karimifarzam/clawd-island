@@ -143,11 +143,14 @@ extension SessionSummary {
 }
 
 extension ClawdActivityAttributes.ContentState {
+    /// How many sessions are open on the Mac. 0 from an older Mac, which doesn't say.
+    var openSessions: Int { (sessions?.count ?? 0) + (moreSessions ?? 0) }
+
     /// "3 sessions · 1 needs you": said in the island and on the Lock Screen when more than one
     /// session is open, with a way into the app's list. Nil with one or none, or from an older Mac.
     var sessionsLine: String? {
         guard let sessions else { return nil }
-        let count = sessions.count + (moreSessions ?? 0)
+        let count = openSessions
         guard count > 1 else { return nil }
         let waiting = sessions.filter(\.needsYou).count
         let busy = sessions.filter(\.isBusy).count
@@ -160,6 +163,6 @@ extension ClawdActivityAttributes.ContentState {
         return line
     }
 
-    /// Opens the app, whose first screen is the list of sessions. Any tap on the activity does.
+    /// Opens the app, whose first screen is the list of sessions.
     static let sessionsURL = URL(string: "\(scheme)://sessions")!
 }

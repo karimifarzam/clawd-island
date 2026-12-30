@@ -12,14 +12,14 @@ struct ClawdWidgetBundle: WidgetBundle {
 /// Clawd on iPhone, or Codex's or Antigravity's figure: in the Dynamic Island while the agent
 /// works, and on the Lock Screen. Between turns the figure rests there on its own, with nothing
 /// on the right. With several sessions open on the Mac, the expanded island and the Lock Screen
-/// say so. A tap anywhere opens the app, on its list of sessions.
+/// say so, and a tap opens the app's list of them. With just the one, a tap goes to that session.
 struct ClawdLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClawdActivityAttributes.self) { context in
             LockScreenView(state: context.state, isStale: context.isStale)
                 .activityBackgroundTint(.black)
                 .activitySystemActionForegroundColor(.white)
-                .widgetURL(ClawdActivityAttributes.ContentState.sessionsURL)
+                .widgetURL(context.state.tapURL)
         } dynamicIsland: { context in
             let state = context.state
             let accent = Palette.accent(state.who)
@@ -69,7 +69,7 @@ struct ClawdLiveActivity: Widget {
                     .frame(width: 20, height: 15)
             }
             .keylineTint(state.kind == .waiting ? Palette.amber : accent)
-            .widgetURL(ClawdActivityAttributes.ContentState.sessionsURL)
+            .widgetURL(state.tapURL)
         }
     }
 }
