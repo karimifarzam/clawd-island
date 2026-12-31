@@ -1,7 +1,7 @@
 import Foundation
 
-/// Every agent, sorted by what it wants from you. The Agents window and its page in the browser
-/// both draw this, so they always say the same.
+/// Every agent, sorted by what it wants from you, and within that in the order you've put them in.
+/// The Agents window and its page in the browser both draw this, so they always say the same.
 struct Board: Equatable {
     enum Group: String, CaseIterable {
         case needsYou, working, finished, quiet
@@ -111,21 +111,59 @@ struct Board: Equatable {
         return n < words.count ? words[n] : "\(n)"
     }
 
+    /// With this agent somewhere else in its group, as while you drag it.
+    mutating func move(_ id: String, to index: Int) {
+        guard let from = entries.firstIndex(where: { $0.id == id }) else { return }
+        let entry = entries.remove(at: from)
+        let first = entries.firstIndex { $0.group == entry.group } ?? from
+        entries.insert(entry, at: first + min(max(0, index), entries(in: entry.group).count))
+    }
+
     @MainActor
     init(_ store: SessionStore, now: Date = Date()) {
+        let places = Dictionary(store.order.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         entries = (store.sessions.values.map { Entry($0, hooked: true, now: now) }
                    + store.found.values.filter { store.sessions[$0.id] == nil }.map { Entry($0, hooked: false, now: now) }).sorted { a, b in
             let rank = Group.allCases.firstIndex(of: a.group)!, other = Group.allCases.firstIndex(of: b.group)!
             if rank != other { return rank < other }
+            // Those you've put somewhere stay there. Any others come after them.
+            let place = places[a.id] ?? .max, next = places[b.id] ?? .max
+            if place != next { return place < next }
             switch a.group {
             // Whoever has waited longest comes first.
             case .needsYou: return (a.since, a.id) < (b.since, b.id)
             // In the order they started, so rows don't trade places with every tool call.
-            case .working: return (a.turnStart ?? a.since, a.id) < (b.turnStart ?? b.since, b.id)
+            case .working: return Self.startedFirst(a, b)
             case .finished: return (a.turnEnd ?? a.since, a.id) > (b.turnEnd ?? b.since, b.id)
             case .quiet: return (a.since, a.id) > (b.since, b.id)
             }
         }
+    }
+
+    fileprivate static func startedFirst(_ a: Entry, _ b: Entry) -> Bool {
+        (a.turnStart ?? a.since, a.id) < (b.turnStart ?? b.since, b.id)
+    }
+}
+
+extension SessionStore {
+    /// Keeps the agents of one group in this order from now on, in whatever group they come to be.
+    func arrange(_ wanted: [String]) {
+        let board = Board(self)
+        let present = Set(board.entries.map(\.id))
+        var seen: Set<String> = []
+        let ids = wanted.filter { present.contains($0) && seen.insert($0).inserted }
+
+        var order = self.order
+        // Whoever needs you has only stepped forward from among those at work, and goes back to
+        // the place it had there. So when those are put in order, that place is noted too.
+        let active = (board.entries(in: .needsYou) + board.entries(in: .working)).sorted(by: Board.startedFirst).map(\.id)
+        for id in (active.contains(where: seen.contains) ? active : []) + ids where !order.contains(id) { order.append(id) }
+
+        // They trade places among themselves, and everyone else keeps theirs.
+        let places = order.indices.filter { seen.contains(order[$0]) }
+        for (place, id) in zip(places, ids) { order[place] = id }
+        if order.count > 500 { order.removeAll { !present.contains($0) } }
+        self.order = order
     }
 }
 

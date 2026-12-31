@@ -8,7 +8,7 @@ import SwiftUI
 /// Dock icon, with the number of agents that need you, and a menu bar. Closed, it goes back to
 /// being just the island.
 @MainActor
-final class AgentsWindow: NSObject, NSWindowDelegate {
+final class AgentsWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     private let store: SessionStore
     private let page: PageServer
     private var window: NSWindow?
@@ -114,6 +114,7 @@ final class AgentsWindow: NSObject, NSWindowDelegate {
         ])
         _ = submenu("Agents", [
             item("Clear Finished", #selector(clear), "k", target: self),
+            item("Arrange Automatically", #selector(arrange), target: self),
             item("Open in Browser", #selector(browse), "b", target: self),
         ])
         NSApp.windowsMenu = submenu("Window", [
@@ -126,7 +127,12 @@ final class AgentsWindow: NSObject, NSWindowDelegate {
 
     @objc private func close() { window?.performClose(nil) }
     @objc private func clear() { store.markAllSeen() }
+    @objc private func arrange() { store.order = [] }
     @objc private func browse() { page.open() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(arrange) || !store.order.isEmpty
+    }
 }
 
 // MARK: - Colours
@@ -243,9 +249,13 @@ private struct Room {
 private struct Floor: Layout {
     enum Kind { case full, active, finished, quiet }
     struct Key: LayoutValueKey { static let defaultValue = Kind.full }
+    struct Name: LayoutValueKey { static let defaultValue: String? = nil }
 
     let room: Room
     let height: CGFloat
+    /// The card you're dragging goes where you hold it, while its place in the row stands empty.
+    let held: Held?
+    let places: Places
 
     private struct Row {
         let items: Range<Int>
@@ -280,14 +290,60 @@ private struct Floor: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
+        var y: CGFloat = 0
+        var frames: [String: CGRect] = [:]
         for row in rows(subviews, bounds.width) {
             for (column, item) in row.items.enumerated() {
-                subviews[item].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (row.width + room.gutter), y: y),
-                                     proposal: ProposedViewSize(width: row.width, height: row.height))
+                let frame = CGRect(x: CGFloat(column) * (row.width + room.gutter), y: y, width: row.width, height: row.height)
+                var corner = frame.origin
+                if let name = subviews[item][Name.self] {
+                    frames[name] = frame
+                    if let held, held.id == name { corner = held.corner(frame.size) }
+                }
+                subviews[item].place(at: CGPoint(x: bounds.minX + corner.x, y: bounds.minY + corner.y), proposal: ProposedViewSize(frame.size))
             }
             y += row.height + row.gap
         }
+        places.frames = frames
+    }
+}
+
+/// Where the cards last stood. The layout notes it for the next drag, and it changes nothing on
+/// screen, so it isn't state. SwiftUI may lay out on another thread, hence the lock.
+private final class Places: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: [String: CGRect] = [:]
+    var frames: [String: CGRect] {
+        get { lock.withLock { last } }
+        set { lock.withLock { last = newValue } }
+    }
+}
+
+/// The card you're dragging.
+private struct Held {
+    let id: String
+    let group: Board.Group
+    /// Where on the card you hold it, as a share of its size: it takes on the size of each place it comes to.
+    let grip: UnitPoint
+    var pointer: CGPoint
+    /// Its place in its group for now.
+    var index: Int
+    /// All the places in its part of the board, and which of them are its group's. They are kept as
+    /// they were when it was picked up, so that the others making way can't shift the ground under
+    /// the pointer.
+    var places: [CGRect]
+    var own: Range<Int>
+
+    func corner(_ size: CGSize) -> CGPoint {
+        CGPoint(x: pointer.x - grip.x * size.width, y: pointer.y - grip.y * size.height)
+    }
+
+    /// Gives it the place under the pointer, or else the nearest. Taken past the end of its group, it
+    /// is the last there; taken to those that come before, the first.
+    mutating func settle() {
+        let far = places.map { hypot(max($0.minX - pointer.x, 0, pointer.x - $0.maxX), max($0.minY - pointer.y, 0, pointer.y - $0.maxY)) }
+        guard let nearest = far.min().flatMap(far.firstIndex(of:)), !own.isEmpty else { return }
+        index = min(max(nearest, own.lowerBound), own.upperBound - 1) - own.lowerBound
     }
 }
 
@@ -380,6 +436,13 @@ struct AgentsView: View {
     @State private var turned: Set<String> = []
     @State private var unabridged: Set<String> = []
     @State private var explaining = false
+    @State private var held: Held?
+    /// The last card you picked up lies on top of the others, also while it glides into its place.
+    @State private var top: String?
+    @State private var places = Places()
+    @State private var scrolling: Timer?
+    /// Back to false by itself when a drag ends, however it ends.
+    @GestureState private var dragging = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Row: Identifiable {
@@ -409,24 +472,28 @@ struct AgentsView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            let board = Board(store, now: timeline.date)
+            let held = held.flatMap { grasp($0) }
+            let board = board(at: timeline.date, with: held)
             let room = Room(size, board)
             let u = room.unit
             let rows = rows(board, room)
             ScrollView {
-                Floor(room: room, height: size.height - 4 * u) {
+                Floor(room: room, height: size.height - 4 * u, held: held, places: places) {
                     header(board, u)
                     if board.entries.isEmpty { empty(u) }
                     ForEach(rows) { row in
                         switch row {
                         case .heading(let group): heading(group, u)
                         case .tile(let entry, let wide):
-                            tile(entry, wide: wide, limit: room.steps, now: timeline.date)
+                            card(entry, held, 16 * u, tile(entry, wide: wide, limit: room.steps, now: timeline.date))
                                 .layoutValue(key: Floor.Key.self, value: entry.group == .finished ? .finished : .active)
-                        case .bed(let entry): Sleeper(entry: entry, still: reduceMotion) { open(entry.id) }.layoutValue(key: Floor.Key.self, value: .quiet)
+                        case .bed(let entry):
+                            card(entry, held, 14 * u, Sleeper(entry: entry, still: reduceMotion) { open(entry.id) })
+                                .layoutValue(key: Floor.Key.self, value: .quiet)
                         }
                     }
                 }
+                .coordinateSpace(.named("floor"))
                 .padding(.horizontal, room.margin)
                 .padding(.bottom, 4 * u)
                 .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.88), value: rows.map(\.id))
@@ -434,8 +501,111 @@ struct AgentsView: View {
             .environment(\.unit, u)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .onChange(of: dragging) { if !dragging { drop() } }
         .background(Tone.surface)
         .frame(minWidth: 460, minHeight: 380)
+    }
+
+    // MARK: Your own order
+
+    private func board(at now: Date = Date(), with held: Held?) -> Board {
+        var board = Board(store, now: now)
+        if let held { board.move(held.id, to: held.index) }
+        return board
+    }
+
+    /// Nil once the agent has left the group it was picked up in: then it goes where it belongs.
+    private func grasp(_ held: Held) -> Held? {
+        Board(store).entries(in: held.group).contains { $0.id == held.id } ? held : nil
+    }
+
+    /// What makes a card one you can move: by dragging it, or with ⌥← and ⌥→.
+    private func card(_ entry: Board.Entry, _ held: Held?, _ radius: CGFloat, _ content: some View) -> some View {
+        let lifted = held?.id == entry.id
+        return content
+            .background {
+                if lifted { RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Tone.card).shadow(color: .black.opacity(0.3), radius: 16, y: 6) }
+            }
+            .scaleEffect(lifted ? 1.02 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: lifted)
+            // Ahead of the buttons on it, which still get every press that doesn't move.
+            .highPriorityGesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("floor"))
+                .updating($dragging) { _, dragging, _ in dragging = true }
+                .onChanged { drag(entry, from: $0.startLocation, to: $0.location) })
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                guard press.modifiers.contains(.option) else { return .ignored }
+                shift(entry, by: press.key == .leftArrow ? -1 : 1)
+                return .handled
+            }
+            .accessibilityAction(named: "Move Earlier") { shift(entry, by: -1) }
+            .accessibilityAction(named: "Move Later") { shift(entry, by: 1) }
+            .zIndex(top == entry.id ? 1 : 0)
+            .layoutValue(key: Floor.Name.self, value: entry.id)
+    }
+
+    private func drag(_ entry: Board.Entry, from start: CGPoint, to pointer: CGPoint) {
+        // Those at work and those that need you stand in one grid.
+        let board = Board(store), first = entry.group == .working ? board.entries(in: .needsYou).count : 0
+        let peers = board.entries(in: entry.group), own = first..<(first + peers.count)
+        let grid = entry.group == .needsYou || entry.group == .working ? board.entries(in: .needsYou) + board.entries(in: .working) : peers
+        let frames = places.frames
+        if held?.id != entry.id {
+            guard let frame = frames[entry.id], let index = peers.firstIndex(where: { $0.id == entry.id }) else { return }
+            let grip = UnitPoint(x: (start.x - frame.minX) / frame.width, y: (start.y - frame.minY) / frame.height)
+            held = Held(id: entry.id, group: entry.group, grip: grip, pointer: pointer, index: index, places: grid.compactMap { frames[$0.id] }, own: own)
+            top = entry.id
+            NSCursor.closedHand.push()
+            scrollAlong()
+        }
+        guard var now = held, now.group == entry.group else { return }
+        if now.places.count != grid.count { now.places = grid.compactMap { frames[$0.id] } }
+        now.own = own
+        now.pointer = pointer
+        now.settle()
+        held = now
+    }
+
+    private func drop() {
+        scrolling?.invalidate()
+        scrolling = nil
+        guard let last = held else { return }
+        NSCursor.pop()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
+            held = nil
+            // Put back where it was, it leaves everything as it was.
+            let ids = board(with: grasp(last)).entries(in: last.group).map(\.id)
+            if ids != Board(store).entries(in: last.group).map(\.id) { store.arrange(ids) }
+        }
+    }
+
+    private func shift(_ entry: Board.Entry, by step: Int) {
+        var ids = Board(store).entries(in: entry.group).map(\.id)
+        guard let from = ids.firstIndex(of: entry.id), ids.indices.contains(from + step) else { return }
+        ids.swapAt(from, from + step)
+        store.arrange(ids)
+    }
+
+    /// Held near the top or the bottom edge, a card takes the board along with it.
+    private func scrollAlong() {
+        guard let event = NSApp.currentEvent, let content = event.window?.contentView,
+              let view = content.hitTest(event.locationInWindow)?.enclosingScrollView, let document = view.documentView else { return }
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard var now = held else { return }
+                let seen = view.contentView.bounds, edge: CGFloat = 48
+                let above = view.contentInsets.top, last = document.frame.height - seen.height
+                let over = min(0, now.pointer.y - (seen.minY + above + edge)) + max(0, now.pointer.y - (seen.maxY - edge))
+                let y = min(max(-above, seen.minY + over / 4), max(-above, last))
+                guard over != 0, y != seen.minY else { return }
+                view.contentView.scroll(to: NSPoint(x: seen.minX, y: y))
+                view.reflectScrolledClipView(view.contentView)
+                now.pointer.y += y - seen.minY
+                now.settle()
+                held = now
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        scrolling = timer
     }
 
     private func open(_ id: String) {

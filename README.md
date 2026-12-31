@@ -78,6 +78,8 @@ What needs you comes first, in amber, with its question and a button that takes 
 
 Both fit as many agents on the screen as they can and leave none of it empty: a bigger window has room for more agents, and more about each of them, rather than for bigger letters. They are made for a touchscreen as much as a mouse. Nothing waits for the pointer to pass over it, and every button answers to a finger within 44 points.
 
+Drag an agent to put it where you want it among the others in its group. On the page, a finger rests on it for a moment first, since one that moves at once scrolls; ⌥← and ⌥→ move the agent that has the keyboard's focus. The window and the page share the one order, and it outlasts a restart. An agent that needs you still comes to the front, and goes back to its place once you've answered; a new one joins at the end of its group. **Agents › Arrange Automatically** in the menu bar goes back to the order the app keeps by itself: whoever has waited longest first, then those at work in the order they started, and the latest to finish first.
+
 A finished session stays under **Finished** until you open it, send it something new, press **Clear**, or a day has passed.
 
 | | On this Mac | In the cloud |
@@ -226,7 +228,7 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 
 **Animation is cheap.** Clawd's poses are discrete Core Animation keyframes played by the window server, so marching takes next to nothing from the app itself. With five agents at work and the Agents window open at 2064 × 1293, the whole app was measured at about 3.5% of one core and 79 MB.
 
-The Mac app is about 6,900 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook) and the page in [`web/`](web). The iPhone app is in [`ios/`](ios).
+The Mac app is about 7,100 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook) and the page in [`web/`](web). The iPhone app is in [`ios/`](ios).
 
 ## Tuning
 

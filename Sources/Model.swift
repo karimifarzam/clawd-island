@@ -216,13 +216,17 @@ final class SessionStore: ObservableObject {
 
     private var saving: AnyCancellable?
 
+    /// The agents you've put in an order of your own, by session, for the Agents window and its page
+    /// (`arrange` in Board.swift). It keeps the places of those that have gone, in case they return.
+    @Published var order: [String] = []
+
     init() {
         restore()
         // At most once a second, and soon after the change: the app is stopped without warning
         // when it is updated.
-        saving = $sessions.dropFirst()
+        saving = $sessions.combineLatest($order).dropFirst()
             .throttle(for: .seconds(1), scheduler: DispatchQueue.main, latest: true)
-            .sink { Self.save($0) }
+            .sink { Self.save($0, $1) }
         scheduleHousekeeping()
         scheduleRotation()
     }
@@ -236,6 +240,7 @@ final class SessionStore: ObservableObject {
         /// When the Mac started up, in Unix seconds.
         var booted: Double
         var sessions: [Session]
+        var order: [String]?
     }
 
     private static var file: String { Paths.dir + "/sessions.json" }
@@ -246,8 +251,8 @@ final class SessionStore: ObservableObject {
         return sysctlbyname("kern.boottime", &time, &size, nil, 0) == 0 ? Double(time.tv_sec) : 0
     }
 
-    private static func save(_ sessions: [String: Session]) {
-        guard let data = try? JSONEncoder().encode(Saved(booted: booted, sessions: Array(sessions.values))) else { return }
+    private static func save(_ sessions: [String: Session], _ order: [String]) {
+        guard let data = try? JSONEncoder().encode(Saved(booted: booted, sessions: Array(sessions.values), order: order)) else { return }
         // Written beside it and moved into place, so a restart midway can't leave half a file.
         let fresh = file + ".new"
         guard FileManager.default.createFile(atPath: fresh, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
@@ -257,6 +262,7 @@ final class SessionStore: ObservableObject {
     private func restore() {
         guard let data = FileManager.default.contents(atPath: Self.file),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        order = saved.order ?? []
         // Sessions on this Mac don't outlive a restart of the Mac itself; those in the cloud do.
         // (The start-up time shifts a little whenever the clock is set.)
         let sameRun = abs(saved.booted - Self.booted) < 120

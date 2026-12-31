@@ -171,7 +171,8 @@ final class PageServer {
         }
 
         guard request.headers["authorization"] == "Bearer " + key else { return send(connection, "401 Unauthorized") }
-        let id = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any])?["id"] as? String
+        let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]
+        let id = body?["id"] as? String
         switch (request.method, request.path) {
         case ("GET", "/feed"):
             follow(connection)
@@ -181,6 +182,10 @@ final class PageServer {
             send(connection, "204 No Content")
         case ("POST", "/clear"):
             if let id { store.markSeen(id) } else { store.markAllSeen() }
+            send(connection, "204 No Content")
+        case ("POST", "/arrange"):
+            guard let ids = body?["ids"] as? [String] else { return send(connection, "400 Bad Request") }
+            store.arrange(ids)
             send(connection, "204 No Content")
         case ("POST", "/home"):
             guard let agent = id.flatMap(Agent.init(rawValue:)) else { return send(connection, "404 Not Found") }

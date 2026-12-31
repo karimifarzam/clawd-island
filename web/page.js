@@ -16,7 +16,7 @@ takeKey();
 addEventListener("hashchange", takeKey); // the same tab, sent here again
 const ask = (path, options = {}) =>
   fetch(path, { ...options, headers: { Authorization: "Bearer " + localStorage.getItem("key") } });
-const tell = (path, id) => ask(path, { method: "POST", body: JSON.stringify(id ? { id } : {}) }).catch(() => {});
+const tell = (path, id, ids) => ask(path, { method: "POST", body: JSON.stringify({ id, ids }) }).catch(() => {});
 
 function make(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -138,6 +138,7 @@ function makeLane(id) {
     name: make("div", "name"), line: make("div", "line"), detail: make("div", "detail"), count: make("button", "count key"),
     plan: make("div", "plan"), steps: make("ul", "steps"), more: make("button", "key"), lately: make("ul", "lately"),
     meta: make("div", "meta"), clock: make("span", "clock"), tools: make("span", "tools"), open: make("button", "open key") };
+  lane.root.dataset.id = id;
   lane.meta.append(lane.clock, lane.tools, lane.open);
   lane.plan.append(lane.steps, lane.more);
   lane.root.append(make("div", "walkway", lane.walk, lane.ground),
@@ -145,7 +146,7 @@ function makeLane(id) {
   lane.root.addEventListener("click", (event) => {
     if (lane.count.contains(event.target)) flip(turned, id), showPlan(lane);
     else if (lane.more.contains(event.target)) flip(unabridged, id), showPlan(lane);
-    else if (!String(getSelection())) tell("/open", id);
+    else tell("/open", id);
   });
   return lane;
 }
@@ -284,6 +285,7 @@ addEventListener("resize", fit);
 
 function sleeper(entry) {
   const slot = make("button", "sleeper");
+  slot.dataset.id = entry.id;
   figure(slot, entry.agent, "sleeping");
   slot.append(make("div", "", make("b", "", entry.name), where(entry)));
   slot.title = "Open in " + entry.destination;
@@ -305,57 +307,171 @@ function heading(group) {
   return (headings[group.id] = node);
 }
 
-let quiet = "";
+// ---- Your own order
+
+const cards = () => [...$("lanes").children, ...shelf.children].filter((node) => node.dataset.id);
+const cardOf = (id) => cards().find((node) => node.dataset.id === id);
+const groupOf = (card) => lanes.get(card?.dataset.id)?.entry.group ?? (card ? "quiet" : "");
+const peersOf = (group) => cards().filter((node) => groupOf(node) === group);
+
+/** Puts `nodes` in `parent`, in this order. Only what is out of place is moved: where a browser
+    can't move an element as it is (`moveBefore`), moving it restarts its figure. */
+function lineUp(parent, nodes) {
+  nodes.forEach((node, i) => {
+    const there = parent.children[i] || null;
+    if (there === node) return;
+    if (parent.moveBefore && node.parentNode === parent) parent.moveBefore(node, there);
+    else parent.insertBefore(node, there);
+  });
+  while (parent.childElementCount > nodes.length) parent.lastChild.remove();
+}
+
+/** Makes a change to the board, and has every card that it moves glide to its new place, so you can see where it went. */
+function glide(change) {
+  const before = new Map(cards().map((node) => [node, node.getBoundingClientRect()]));
+  change();
+  if (still.matches) return;
+  for (const [node, was] of before) {
+    node.glide?.cancel();
+    if (!node.isConnected || node.dataset.id === held?.id) continue;
+    const now = node.getBoundingClientRect();
+    const x = was.left - now.left, y = was.top - now.top;
+    if (Math.abs(x) + Math.abs(y) > 1) node.glide = node.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.3, 1, .4, 1)" });
+  }
+}
+
+let press = null; // a press on a card, which may turn into a drag
+let held = null; // the card you're dragging: where on it you hold it, its place for now, and all the places around it
+
+/** The places in a group's part of the page, whatever is drawn there just now. Those at work and
+    those that need you stand in one grid. */
+const placesOf = (group) => {
+  const grid = group === "needsYou" || group === "working" ? [...peersOf("needsYou"), ...peersOf("working")] : peersOf(group);
+  return grid.map((node) => ({ left: node.offsetLeft, top: node.offsetTop, right: node.offsetLeft + node.offsetWidth, bottom: node.offsetTop + node.offsetHeight }));
+};
+
+function pickUp() {
+  clearTimeout(press.timer);
+  const card = cardOf(press.id), group = groupOf(card);
+  if (!card || document.body.classList.contains("away")) return;
+  card.glide?.cancel();
+  const box = card.getBoundingClientRect(), index = peersOf(group).indexOf(card);
+  // The places are kept as they were, so that the others making way can't shift the ground under the pointer.
+  held = { id: press.id, group, index, start: index, places: placesOf(group), x: press.x, y: press.y,
+    gripX: (press.x - box.left) / box.width, gripY: (press.y - box.top) / box.height };
+  // It lies on top of the others, also while it glides into its place.
+  cards().forEach((node) => { node.style.zIndex = node === card ? 1 : ""; });
+  card.dataset.held = "";
+  document.documentElement.classList.add("dragging");
+  document.documentElement.setPointerCapture(press.pointer);
+  carry();
+  requestAnimationFrame(scrollAlong);
+}
+
+/** Keeps the card where you hold it, while its place in the row stands empty. */
+function carry() {
+  const card = cardOf(held.id);
+  card.style.translate = `${held.x + scrollX - held.gripX * card.offsetWidth - card.offsetLeft}px ${held.y + scrollY - held.gripY * card.offsetHeight - card.offsetTop}px`;
+}
+
+function drag(x, y) {
+  Object.assign(held, { x, y });
+  // The place under the pointer, or else the nearest. Taken past the end of its group, it is the
+  // last there; taken to those that come before, the first.
+  const [left, top] = [x + scrollX, y + scrollY];
+  const far = held.places.map((place) => Math.hypot(Math.max(place.left - left, 0, left - place.right), Math.max(place.top - top, 0, top - place.bottom)));
+  const first = held.group === "working" ? peersOf("needsYou").length : 0;
+  const index = Math.max(0, Math.min(far.indexOf(Math.min(...far)) - first, peersOf(held.group).length - 1));
+  if (index !== held.index) {
+    held.index = index;
+    glide(() => put(cardOf(held.id), index));
+  }
+  carry();
+}
+
+/** Moves a card to another place in its group. */
+function put(card, index) {
+  const all = [...card.parentNode.children], peers = peersOf(groupOf(card)), first = all.indexOf(peers[0]);
+  peers.splice(index, 0, ...peers.splice(peers.indexOf(card), 1));
+  all.splice(first, peers.length, ...peers);
+  lineUp(card.parentNode, all);
+  fit();
+}
+
+function letGo() {
+  clearTimeout(press?.timer);
+  press = null;
+  if (!held) return;
+  const { id, group, index, start } = held, card = cardOf(id);
+  glide(() => {
+    held = null;
+    document.documentElement.classList.remove("dragging");
+    if (card) delete card.dataset.held, (card.style.translate = "");
+  });
+  // Put back where it was, it leaves everything as it was.
+  if (index !== start && groupOf(card) === group) keepOrder(group);
+}
+const keepOrder = (group) => tell("/arrange", undefined, peersOf(group).map((node) => node.dataset.id));
+
+/** Held near the top or the bottom edge, a card takes the page along with it. */
+function scrollAlong() {
+  if (!held) return;
+  const edge = 48, was = scrollY;
+  scrollBy(0, (Math.min(0, held.y - edge) + Math.max(0, held.y - innerHeight + edge)) / 4);
+  if (scrollY !== was) drag(held.x, held.y);
+  requestAnimationFrame(scrollAlong);
+}
+
+addEventListener("pointerdown", (event) => {
+  const card = event.target.closest?.(".lane, .sleeper");
+  if (!card || !event.isPrimary || event.button || event.ctrlKey || held) return;
+  press = { id: card.dataset.id, x: event.clientX, y: event.clientY, pointer: event.pointerId };
+  // A finger that moves at once is scrolling. One that rests on a card for a moment picks it up.
+  if (event.pointerType === "touch") press.timer = setTimeout(pickUp, 300);
+});
+addEventListener("pointermove", (event) => {
+  if (event.pointerId !== press?.pointer) return;
+  if (!held) {
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 6) return;
+    if (press.timer) return letGo();
+    pickUp();
+  }
+  if (held) drag(event.clientX, event.clientY);
+});
+addEventListener("pointerup", (event) => {
+  if (event.pointerId !== press?.pointer) return;
+  if (held) {
+    // The click that comes of letting go isn't meant for the card.
+    const swallow = (click) => { click.stopPropagation(); click.preventDefault(); };
+    addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => removeEventListener("click", swallow, true), 50);
+  }
+  letGo();
+});
+addEventListener("pointercancel", letGo);
+addEventListener("touchmove", (event) => { if (held) event.preventDefault(); }, { passive: false });
+addEventListener("contextmenu", (event) => { if (held) event.preventDefault(); });
+
+// The same from the keyboard: ⌥← and ⌥→ move the card that has the focus.
+addEventListener("keydown", (event) => {
+  const card = event.target.closest?.(".lane, .sleeper"), step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!card || !step || !event.altKey || held) return;
+  event.preventDefault();
+  const group = groupOf(card), index = peersOf(group).indexOf(card) + step;
+  if (index < 0 || index >= peersOf(group).length) return;
+  glide(() => put(card, index));
+  event.target.focus();
+  keepOrder(group);
+});
+
+const sleepers = new Map(); // by session, each with what it was made from
 function render(board) {
   pet = board.pet || null;
   text($("headline"), board.headline);
   text($("subline"), board.subline);
   $("subline").hidden = !board.subline;
 
-  const before = new Map([...lanes].map(([id, lane]) => [id, lane.root.getBoundingClientRect()]));
-  const rows = [];
-  let sleeping = false;
-  const present = new Set();
-  for (const group of board.groups) {
-    const entries = board.entries.filter((entry) => entry.group === group.id);
-    if (!entries.length) continue;
-    // Those at work stand with whoever needs you, who comes first and in colour. The headline
-    // says as much, so they need no heading.
-    if (group.id === "finished") rows.push(heading(group));
-    if (group.id === "quiet") {
-      const now = JSON.stringify([pet?.version, entries.map((e) => [e.id, e.name, e.place, e.destination])]);
-      if (now !== quiet) shelf.replaceChildren(...entries.map(sleeper));
-      quiet = now;
-      if (!shelf.isConnected) $("quiet").append(heading(group), shelf);
-      sleeping = true;
-      continue;
-    }
-    for (const entry of entries) {
-      if (!lanes.has(entry.id)) lanes.set(entry.id, makeLane(entry.id));
-      const lane = lanes.get(entry.id);
-      updateLane(lane, entry);
-      present.add(entry.id);
-      rows.push(lane.root);
-    }
-  }
-  for (const id of [...lanes.keys()]) if (!present.has(id)) { lanes.get(id).root.remove(); lanes.delete(id); }
-
-  $("quiet").hidden = !sleeping;
-
-  // Only what is out of place is moved: moving an element restarts its figure.
-  const list = $("lanes");
-  rows.forEach((row, i) => { if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null); });
-  while (list.childElementCount > rows.length) list.lastChild.remove();
-  fit();
-
-  // An agent that has changed group glides to its new place, so you can see where it went.
-  if (!still.matches) {
-    for (const [id, lane] of lanes) {
-      const [was, now] = [before.get(id), lane.root.getBoundingClientRect()];
-      const [x, y] = was ? [was.left - now.left, was.top - now.top] : [0, 0];
-      if (Math.abs(x) + Math.abs(y) > 1) lane.root.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.3, 1, .4, 1)" });
-    }
-  }
+  glide(() => arrange(board));
 
   const none = board.entries.length === 0;
   $("empty").hidden = !none;
@@ -367,6 +483,50 @@ function render(board) {
   const waiting = board.entries.filter((entry) => entry.group === "needsYou").length;
   document.title = waiting ? board.headline : "Agents";
   tabIcon(waiting > 0);
+}
+
+function arrange(board) {
+  const rows = [], beds = [];
+  const present = new Set();
+  for (const group of board.groups) {
+    const entries = board.entries.filter((entry) => entry.group === group.id);
+    if (!entries.length) continue;
+    // The card you're dragging stays where you've taken it.
+    const at = held?.group === group.id ? entries.findIndex((entry) => entry.id === held.id) : -1;
+    if (at >= 0) entries.splice(held.index, 0, ...entries.splice(at, 1));
+    // Those at work stand with whoever needs you, who comes first and in colour. The headline
+    // says as much, so they need no heading.
+    if (group.id === "finished") rows.push(heading(group));
+    if (group.id === "quiet" && !shelf.isConnected) $("quiet").append(heading(group), shelf);
+    for (const entry of entries) {
+      if (group.id === "quiet") {
+        const made = JSON.stringify([pet?.version, entry.agent, entry.name, entry.place, entry.cloud, entry.destination]);
+        if (sleepers.get(entry.id)?.made !== made) sleepers.set(entry.id, { made, root: sleeper(entry) });
+        beds.push(sleepers.get(entry.id).root);
+        continue;
+      }
+      if (!lanes.has(entry.id)) lanes.set(entry.id, makeLane(entry.id));
+      const lane = lanes.get(entry.id);
+      updateLane(lane, entry);
+      present.add(entry.id);
+      rows.push(lane.root);
+    }
+  }
+  for (const id of [...lanes.keys()]) if (!present.has(id)) { lanes.get(id).root.remove(); lanes.delete(id); }
+
+  for (const [id, { root }] of sleepers) if (!beds.includes(root)) sleepers.delete(id);
+
+  $("quiet").hidden = !beds.length;
+  lineUp($("lanes"), rows);
+  lineUp(shelf, beds);
+  fit();
+
+  if (!held) return;
+  // An agent that has left the group it was picked up in goes where it belongs.
+  if (groupOf(cardOf(held.id)) !== held.group) return letGo();
+  const places = placesOf(held.group);
+  if (places.length !== held.places.length) held.places = places;
+  carry();
 }
 
 let icon = null;
