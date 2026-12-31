@@ -164,7 +164,6 @@ struct ContentView: View {
             ClawdSprite(pose: .standing)
                 .frame(width: 48, height: 36)
             Spacer(minLength: 24)
-            StatusGlyph(state: .preview, size: 26)
         }
         .padding(.horizontal, 26)
         .frame(height: 64)
@@ -172,7 +171,7 @@ struct ContentView: View {
         .background(Capsule().fill(Color.black))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 12)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("The Dynamic Island with Clawd and a progress ring")
+        .accessibilityLabel("The Dynamic Island with Clawd on its left")
     }
 
     private var pairingSteps: some View {

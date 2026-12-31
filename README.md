@@ -82,7 +82,8 @@ It removes the login item, the app, the hooks (from Claude Code, Codex and Antig
 
 Clawd can also appear in your iPhone's Dynamic Island and on its Lock Screen, wherever you are, as long as the Mac is awake and online.
 
-- Between turns he rests in the phone's island, asleep, with nothing on the right, just as on the Mac. It's Clawd to begin with, and afterwards the figure of whichever agent was at work last. He rests on the Lock Screen too; to have him leave between turns instead, switch off **Keep Clawd on iPhone Between Turns** in the island's right-click menu.
+- In the phone's island he keeps to the left of the camera, with nothing on the right, so the island hardly grows. Long-press it for the step, the progress bar and the clock; the Lock Screen shows them too.
+- Between turns he rests in the phone's island, asleep, just as on the Mac. It's Clawd to begin with, and afterwards the figure of whichever agent was at work last. He rests on the Lock Screen too; to have him leave between turns instead, switch off **Keep Clawd on iPhone Between Turns** in the island's right-click menu.
 - He comes to life once a turn has been running for about 20 seconds, or at once if Claude needs you. Quick back-and-forth never reaches the phone.
 - "Needs you" and "Done" light up the phone with a sound, and say whose session it is ("Codex needs you", "Antigravity is done").
 - Codex and Antigravity sessions show figures of their own: Gemini's sparkle for Antigravity, and for Codex a small terminal, because your pet's picture can't travel in a push.

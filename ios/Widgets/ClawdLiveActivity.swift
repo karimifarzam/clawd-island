@@ -10,9 +10,10 @@ struct ClawdWidgetBundle: WidgetBundle {
 }
 
 /// Clawd on iPhone, or Codex's or Antigravity's figure: in the Dynamic Island while the agent
-/// works, and on the Lock Screen. Between turns the figure rests there on its own, with nothing
-/// on the right. With several sessions open on the Mac, the expanded island and the Lock Screen
-/// say so, and a tap opens the app's list of them. With just the one, a tap goes to that session.
+/// works, and on the Lock Screen. In the island the figure keeps to the left, with nothing on the
+/// right; the step, progress and clock are in the expanded island. Between turns the figure rests
+/// there. With several sessions open on the Mac, the expanded island and the Lock Screen say so,
+/// and a tap opens the app's list of them. With just the one, a tap goes to that session.
 struct ClawdLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClawdActivityAttributes.self) { context in
@@ -60,10 +61,9 @@ struct ClawdLiveActivity: Widget {
                     .frame(width: 24, height: 18)
                     .padding(.leading, 2)
             } compactTrailing: {
-                if state.kind != .resting {
-                    StatusGlyph(state: state, size: 17)
-                        .padding(.trailing, 2)
-                }
+                // Nothing, so the island grows to the left, where the figure is. iOS still keeps a
+                // sliver of black on the right; that's its minimum, and margins don't change it.
+                EmptyView()
             } minimal: {
                 FigureSprite(state: state)
                     .frame(width: 20, height: 15)
