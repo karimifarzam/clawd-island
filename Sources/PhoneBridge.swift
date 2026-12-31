@@ -193,7 +193,7 @@ struct PhoneSession: Equatable {
     /// then the quiet ones, most recently busy first.
     @MainActor
     static func digest(of store: SessionStore, limit: Int = 8) -> (listed: [PhoneSession], more: Int) {
-        let quiet = store.sessions.values.filter { $0.phase == .idle }.sorted { $0.updatedAt > $1.updatedAt }
+        let quiet = store.sessions.values.filter { $0.phase == .idle && !$0.isKeptForReview }.sorted { $0.updatedAt > $1.updatedAt }
         let all = store.ordered + quiet
         return (all.prefix(limit).map(PhoneSession.init), max(0, all.count - limit))
     }

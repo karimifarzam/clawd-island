@@ -26,6 +26,11 @@ class GlyphView: NSView {
         didSet { if scale != oldValue { refresh() } }
     }
 
+    /// Holds the pose without animating it.
+    var still = false {
+        didSet { if still != oldValue { refresh() } }
+    }
+
     private var builtSize: CGSize = .zero
 
     override init(frame: NSRect) {
@@ -58,7 +63,13 @@ class GlyphView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         rebuild()
+        if still { layer?.sublayers?.forEach(Self.settle) }
         CATransaction.commit()
+    }
+
+    private static func settle(_ layer: CALayer) {
+        layer.removeAllAnimations()
+        layer.sublayers?.forEach(settle)
     }
 
     /// Lay out the layers for the current bounds and (re)attach their animations.
@@ -81,14 +92,17 @@ class GlyphView: NSView {
 /// The little pixel Claude: a 16×12 sprite built from nine rectangles.
 struct ClawdView: NSViewRepresentable {
     var mood: Mood
+    var still = false
 
     func makeNSView(context: Context) -> ClawdSprite {
         let view = ClawdSprite()
+        view.still = still
         view.mood = mood
         return view
     }
 
     func updateNSView(_ view: ClawdSprite, context: Context) {
+        view.still = still
         view.mood = mood
     }
 }

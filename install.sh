@@ -11,7 +11,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 # Build if there is no build yet, or anything it is made from has changed since.
 BUILT="build/Clawd Island.app/Contents/MacOS/ClawdIsland"
-if [ ! -x "$BUILT" ] || [ -n "$(find Sources hook scripts build.sh uninstall.sh -newer "$BUILT" -print -quit)" ]; then
+if [ ! -x "$BUILT" ] || [ -n "$(find Sources web hook scripts build.sh uninstall.sh -newer "$BUILT" -print -quit)" ]; then
     ./build.sh
 fi
 

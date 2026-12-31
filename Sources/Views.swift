@@ -307,6 +307,12 @@ struct ExpandedContent: View {
                         .foregroundStyle(.white.opacity(0.6))
                 }
             }
+            if full {
+                Button("Show all agents") { store.showAgents?() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 6)

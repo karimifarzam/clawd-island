@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Which coding agent a session belongs to. Each has its own figure on the island: Clawd for
 /// Claude Code, your own pet for Codex, Gemini's sparkle for Antigravity.
-enum Agent: String {
+enum Agent: String, Codable {
     case claude, codex, antigravity
 
     var name: String {
@@ -28,22 +28,24 @@ enum Agent: String {
 }
 
 /// What a session is doing. Higher raw values win the island when several sessions are live.
-enum Phase: Int {
+enum Phase: Int, Codable {
     case idle = 0, done, thinking, working, waiting
 }
 
-enum StepStatus: Equatable {
+enum StepStatus: String, Codable {
     case pending, inProgress, completed
 }
 
-struct PlanStep: Identifiable, Equatable {
+struct PlanStep: Identifiable, Equatable, Codable {
     let id = UUID()
     var title: String
     var status: StepStatus
     var taskID: String? = nil
+
+    private enum CodingKeys: String, CodingKey { case title, status, taskID }  // `id` is this run's own
 }
 
-struct Session: Identifiable, Equatable {
+struct Session: Identifiable, Equatable, Codable {
     let id: String
     var agent: Agent = .claude
     var cwd = ""
@@ -73,6 +75,25 @@ struct Session: Identifiable, Equatable {
     var updatedAt = Date()
     var toolCount = 0
     var seq = 0
+    /// A turn has finished and you haven't been to see it: it stays under Finished in the Agents
+    /// window until you open the session, clear it, or give it something else to do.
+    /// (Optional, so that a list saved by an older version can still be read.)
+    var unseen: Bool? = nil
+    /// What it has done lately, newest last. (Optional for the same reason.)
+    var recent: [String]? = nil
+
+    /// Runs somewhere other than this Mac.
+    var isCloud: Bool { entrypoint == "cloud" }
+
+    /// Kept only because its result hasn't been looked at. The Agents window lists it; the island
+    /// and the phone let go of a session once it has been quiet for `quietLimit`.
+    var isKeptForReview: Bool {
+        unseen == true && phase == .idle && Date().timeIntervalSince(updatedAt) > quietLimit
+    }
+
+    /// How long a quiet session is held on to. Antigravity says nothing when a conversation is
+    /// closed, so its sessions are let go of sooner.
+    var quietLimit: TimeInterval { agent == .antigravity ? 3600 : 6 * 3600 }
 
     mutating func setPhase(_ new: Phase) {
         guard new != phase else { return }
@@ -81,7 +102,8 @@ struct Session: Identifiable, Equatable {
     }
 
     var project: String {
-        if cwd.isEmpty || cwd.contains("/scratch-workspaces/") { return agent.name }
+        // "/" is where another program starts an agent, not a project.
+        if cwd.isEmpty || cwd == "/" || cwd.contains("/scratch-workspaces/") { return agent.name }
         let name = (cwd as NSString).lastPathComponent
         return name.isEmpty ? agent.name : name
     }
@@ -152,6 +174,13 @@ struct Session: Identifiable, Equatable {
 @MainActor
 final class SessionStore: ObservableObject {
     @Published private(set) var sessions: [String: Session] = [:]
+    /// Agents at work that no hook has reported: Codex's cloud tasks, and sessions that were open
+    /// before the island was. The Agents window and page list them; the island doesn't.
+    @Published private(set) var found: [String: Session] = [:]
+    /// What can be seen of each agent, for the window's and the page's "What shows up here".
+    @Published private(set) var coverage: [Coverage] = []
+    /// The names their agents gave them, so a session has its own from its first event on.
+    private var titles: [String: String] = [:]
     /// Follow only this session. Nil shows them all, taking turns.
     @Published var followed: String?
     @Published var announce: Bool = UserDefaults.standard.object(forKey: "announce") as? Bool ?? true {
@@ -166,6 +195,9 @@ final class SessionStore: ObservableObject {
     /// Control messages meant for the iPhone bridge (`_Phone…`) and for the islands themselves.
     var phoneControl: ((String, [String: Any]) -> Void)?
     var displayControl: ((String, [String: Any]) -> Void)?
+    /// Brings up the Agents window, or its page in the browser.
+    var showAgents: (() -> Void)?
+    var showPage: (() -> Void)?
 
     /// With several sessions running, the one whose turn it is to be shown.
     private var focusID: String?
@@ -182,9 +214,54 @@ final class SessionStore: ObservableObject {
     /// How long a session that has ended stays on the island, if it ended just after finishing.
     static let afterEnd: TimeInterval = 60
 
+    private var saving: AnyCancellable?
+
     init() {
+        restore()
+        // At most once a second, and soon after the change: the app is stopped without warning
+        // when it is updated.
+        saving = $sessions.dropFirst()
+            .throttle(for: .seconds(1), scheduler: DispatchQueue.main, latest: true)
+            .sink { Self.save($0) }
         scheduleHousekeeping()
         scheduleRotation()
+    }
+
+    // MARK: Across restarts
+
+    /// The sessions as last seen, kept in a file so that restarting or updating the app doesn't
+    /// lose them. A task list above all: its tasks are each announced once, when they're made,
+    /// and never again.
+    private struct Saved: Codable {
+        /// When the Mac started up, in Unix seconds.
+        var booted: Double
+        var sessions: [Session]
+    }
+
+    private static var file: String { Paths.dir + "/sessions.json" }
+
+    private static var booted: Double {
+        var time = timeval()
+        var size = MemoryLayout<timeval>.stride
+        return sysctlbyname("kern.boottime", &time, &size, nil, 0) == 0 ? Double(time.tv_sec) : 0
+    }
+
+    private static func save(_ sessions: [String: Session]) {
+        guard let data = try? JSONEncoder().encode(Saved(booted: booted, sessions: Array(sessions.values))) else { return }
+        // Written beside it and moved into place, so a restart midway can't leave half a file.
+        let fresh = file + ".new"
+        guard FileManager.default.createFile(atPath: fresh, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
+        rename(fresh, file)
+    }
+
+    private func restore() {
+        guard let data = FileManager.default.contents(atPath: Self.file),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        // Sessions on this Mac don't outlive a restart of the Mac itself; those in the cloud do.
+        // (The start-up time shifts a little whenever the clock is set.)
+        let sameRun = abs(saved.booted - Self.booted) < 120
+        for s in saved.sessions where sameRun || s.entrypoint == "cloud" { sessions[s.id] = s }
+        sweep()  // puts to bed, or lets go of, those that went quiet meanwhile
     }
 
     /// Live sessions, most deserving of attention first.
@@ -231,7 +308,7 @@ final class SessionStore: ObservableObject {
     /// when no session is open and the island has been set to keep out of sight until one is.
     var figure: Agent? {
         if let s = primary { return s.agent }
-        if sessions.isEmpty && !Self.alwaysShow { return nil }
+        if sessions.values.allSatisfy(\.isKeptForReview) && !Self.alwaysShow { return nil }
         return lastUsed
     }
 
@@ -294,6 +371,9 @@ final class SessionStore: ObservableObject {
         }
 
         let old = sessions[sid]
+        // The Codex app has its engine think up suggestions for its start page. They run in "/",
+        // keep no transcript, and aren't work of yours.
+        if old == nil, agent == .codex, e["cwd"] as? String == "/", (e["transcript_path"] as? String ?? "").isEmpty { return }
         var s = old ?? Session(id: sid)
         s.agent = agent
         if let cwd = e["cwd"] as? String, !cwd.isEmpty { s.cwd = cwd }
@@ -307,6 +387,7 @@ final class SessionStore: ObservableObject {
         // A cloud session has no transcript here; the cloud relay sends its title instead. (Only
         // for cloud sessions: a local notification's "title" is the notification's, not the session's.)
         if s.entrypoint == "cloud", let title = e["title"] as? String, !title.isEmpty { s.title = title }
+        if s.title.isEmpty, let title = titles[sid] { s.title = title }
         s.updatedAt = Date()
         s.seq += 1
 
@@ -346,6 +427,7 @@ final class SessionStore: ObservableObject {
             } else {
                 s.setPhase(.working)
                 s.activity = Self.describe(tool, input)
+                if s.recent?.last != s.activity { s.recent = Array(((s.recent ?? []) + [s.activity]).suffix(30)) }
             }
 
         case "PermissionRequest":
@@ -397,6 +479,7 @@ final class SessionStore: ObservableObject {
 
         case "Stop":
             s.setPhase(.done)
+            s.unseen = true
             s.turnEnd = Date()
             s.activity = ""
             s.focus = ""
@@ -412,11 +495,7 @@ final class SessionStore: ObservableObject {
 
         case "Interrupt":
             // Stopped by hand (Codex says so; Antigravity too, as a cancelled run): no Stop follows.
-            s.setPhase(.idle)
-            s.turnEnd = Date()
-            s.activity = ""
-            s.focus = ""
-            s.awaitingBackground = false
+            Self.interrupt(&s)
 
         case "PreCompact":
             if s.isActive { s.activity = "Compacting context…" }
@@ -431,6 +510,16 @@ final class SessionStore: ObservableObject {
         announceIfNeeded(old: old, new: s)
         // Claude names a session during its first turn, so look again when turns start and end.
         if agent == .claude, s.title.isEmpty || name == "UserPromptSubmit" || name == "Stop" { refreshTitle(of: sid) }
+    }
+
+    /// The turn was stopped by hand: nothing finished, so there's nothing to go and see.
+    private static func interrupt(_ s: inout Session) {
+        s.setPhase(.idle)
+        s.unseen = nil
+        s.turnEnd = Date()
+        s.activity = ""
+        s.focus = ""
+        s.awaitingBackground = false
     }
 
     private func remove(_ id: String) {
@@ -505,6 +594,7 @@ final class SessionStore: ObservableObject {
     private func beginTurn(_ s: inout Session) {
         s.turnStart = Date()
         s.turnEnd = nil
+        s.unseen = nil
         s.toolCount = 0
         s.focus = ""
         s.awaitingBackground = false
@@ -579,12 +669,20 @@ final class SessionStore: ObservableObject {
 
         if tool == "TaskUpdate" {
             let id = (input["taskId"] as? String) ?? (input["taskId"] as? Int).map(String.init) ?? ""
+            // Tasks are numbered in the order they're made. If some were made before this app was
+            // listening, the next one made still gets the right number.
+            if let number = Int(id) { s.taskCounter = max(s.taskCounter, number) }
             if let i = s.steps.firstIndex(where: { $0.taskID == id }) {
                 if let raw = input["status"] as? String {
                     if raw == "deleted" { s.steps.remove(at: i); return true }
                     s.steps[i].status = status(raw)
                 }
                 if let subject = input["subject"] as? String, !subject.isEmpty { s.steps[i].title = subject }
+            } else if let number = Int(id), let subject = input["subject"] as? String, !subject.isEmpty,
+                      input["status"] as? String != "deleted" {
+                // One this app never saw being made, named now: it takes its place in the list.
+                let later = s.steps.firstIndex { ($0.taskID.flatMap(Int.init) ?? 0) > number } ?? s.steps.count
+                s.steps.insert(PlanStep(title: subject, status: status(input["status"]), taskID: id), at: later)
             }
             return true
         }
@@ -710,7 +808,9 @@ final class SessionStore: ObservableObject {
             try? handle.seek(toOffset: size > 400_000 ? size - 400_000 : 0)
             guard let data = try? handle.readToEnd() else { return }
             let text = String(decoding: data, as: UTF8.self)
-            guard let marker = text.range(of: "\"customTitle\":", options: .backwards),
+            // A name you gave it wins over the one Claude came up with.
+            guard let marker = text.range(of: "\"customTitle\":", options: .backwards)
+                    ?? text.range(of: "\"aiTitle\":", options: .backwards),
                   let open = text[marker.upperBound...].firstIndex(of: "\"") else { return }
             // Take the JSON string that follows, honouring escapes, and let the JSON parser unescape it.
             var end = text.index(after: open)
@@ -775,7 +875,12 @@ final class SessionStore: ObservableObject {
     /// cloud, otherwise the terminal it was started from. A Codex or Antigravity session brings
     /// up its terminal if it was started from one, otherwise the Codex or Antigravity app.
     func open(_ session: Session) {
+        markSeen(session.id)
         let workspace = NSWorkspace.shared
+        if let link = Self.codexLink(session), workspace.urlForApplication(toOpen: link) != nil {
+            workspace.open(link)
+            return
+        }
         if session.agent != .claude {
             if let bundle = Self.terminals[session.terminal], let app = workspace.urlForApplication(withBundleIdentifier: bundle) {
                 workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
@@ -800,6 +905,35 @@ final class SessionStore: ObservableObject {
             workspace.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
         }
     }
+
+    /// Straight to a Codex thread: in the Codex app for one that runs there, on chatgpt.com for a
+    /// cloud task. Nil for a session in a terminal, or on another machine of yours.
+    nonisolated static func codexLink(_ session: Session) -> URL? {
+        guard session.agent == .codex, session.terminal.isEmpty else { return nil }
+        if session.id.hasPrefix(Lookout.codexHosted) {
+            guard let id = UUID(uuidString: String(session.id.dropFirst(Lookout.codexHosted.count))) else { return nil }
+            return URL(string: "codex://threads/\(id.uuidString.lowercased())?hostId=durable")
+        }
+        if session.id.hasPrefix(Lookout.codexCloud) {
+            guard let id = UUID(uuidString: String(session.id.dropFirst(Lookout.codexCloud.count))) else { return nil }
+            return URL(string: "https://chatgpt.com/c/\(id.uuidString.lowercased())")
+        }
+        guard !session.isCloud, let id = UUID(uuidString: session.id) else { return nil }
+        return URL(string: "codex://threads/\(id.uuidString.lowercased())")
+    }
+
+    /// The app a session opens in, for the button that does it.
+    static func destination(of session: Session) -> String {
+        if session.id.hasPrefix(Lookout.codexCloud) { return "ChatGPT" }
+        let hosted = session.agent == .claude && (session.hostSession.hasPrefix("local_") || cloudLinks(session.remoteSession) != nil)
+        if !hosted, let name = terminalNames[session.terminal] { return name }
+        return session.agent.name
+    }
+
+    private static let terminalNames = [
+        "Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": "VS Code",
+        "ghostty": "Ghostty", "WarpTerminal": "Warp", "WezTerm": "WezTerm",
+    ]
 
     /// What a click does on the island as it stands: goes to the session on show, or, with nothing
     /// going on, to the home of the agent resting there.
@@ -860,6 +994,144 @@ final class SessionStore: ObservableObject {
         return (app, web)
     }
 
+    // MARK: Finished, and looked at
+
+    /// Takes a finished session off the Finished list: you've been to see it.
+    func markSeen(_ id: String) {
+        if sessions[id]?.unseen == true { sessions[id]?.unseen = nil }
+        if let s = found[id], s.unseen == true {
+            dismissed[id] = s.updatedAt.timeIntervalSince1970
+            found[id] = nil
+        }
+    }
+
+    func markAllSeen() {
+        for id in sessions.filter({ $0.value.unseen == true }).keys { markSeen(id) }
+        for id in found.filter({ $0.value.unseen == true }).keys { markSeen(id) }
+    }
+
+    /// Finished cloud tasks you've cleared, and when each had last changed. Codex goes on listing
+    /// them until you read them there.
+    private var dismissed = UserDefaults.standard.dictionary(forKey: "dismissed") as? [String: Double] ?? [:] {
+        didSet { UserDefaults.standard.set(dismissed, forKey: "dismissed") }
+    }
+
+    // MARK: What the hooks don't say
+
+    /// Takes in what the lookout has read from the agents' own records.
+    func learn(_ sightings: Sightings) {
+        titles = sightings.titles
+        for sign in sightings.signs { note(sign) }
+        settleHosted()
+        for (id, s) in sessions {
+            var next = s
+            if let title = sightings.titles[id], !title.isEmpty, title != s.title,
+               s.title.isEmpty || sightings.settled.contains(id) { next.title = title }
+            // Claude Code sends no event for a turn stopped by hand, but its own record goes quiet.
+            // Ten seconds' grace, so a "Stop" or a permission request still on its way comes first.
+            if s.agent == .claude, s.isBusy, let quiet = sightings.quietSince[id],
+               quiet > s.updatedAt.addingTimeInterval(2), Date().timeIntervalSince(quiet) > 10 {
+                Self.interrupt(&next)
+            }
+            if next != s { sessions[id] = next }
+        }
+
+        var fresh: [String: Session] = [:]
+        for s in sightings.sessions where sessions[s.id] == nil && !subagents.contains(s.id) {
+            if let cleared = dismissed[s.id], s.unseen == true, s.updatedAt.timeIntervalSince1970 <= cleared { continue }
+            fresh[s.id] = s
+        }
+        if fresh != found { found = fresh }
+        let listed = Set(sightings.sessions.map(\.id))
+        if dismissed.keys.contains(where: { !listed.contains($0) }) { dismissed = dismissed.filter { listed.contains($0.key) } }
+        if sightings.coverage != coverage { coverage = sightings.coverage }
+    }
+
+    // MARK: Codex tasks that OpenAI runs
+
+    /// How long a task with a cloud environment may go without a sign of life: briefly if Codex has
+    /// been in front since the last one, because then its end isn't logged, and much longer if not.
+    /// In three weeks of the app's log 2 pauses in 100 were longer than the first, none than the
+    /// second. A task that was only pausing comes back with its next sign.
+    private static let watchedSilence: TimeInterval = 60
+    private static let hostedSilence: TimeInterval = 600
+    /// The tasks you've had Codex in front for since their last sign of life.
+    private var watched: Set<String> = []
+    /// When the turn under way began, for one that comes back to life after such a pause.
+    private var hostedStarts: [String: Date] = [:]
+
+    private var codexInFront: Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.openai.codex" }
+
+    /// Turns news from the Codex app's log into the events a hook would have sent, so that the
+    /// island, the window, the page and the phone all treat such a task like any other.
+    private func note(_ sign: CodexSign) {
+        let old = sessions[sign.id]
+        if sign.kind == .seen { return markSeen(sign.id) }
+        if let old, sign.date < old.updatedAt { return }  // from before the island was restarted
+        let plain = sign.id.hasPrefix(Lookout.codexCloud)
+        watched.remove(sign.id)
+
+        func event(_ name: String, _ more: [String: Any] = [:]) {
+            handle(["session_id": sign.id, "hook_event_name": name, "title": sign.title,
+                    "_env": ["agent": Agent.codex.rawValue, "entry": "cloud"]].merging(more) { $1 })
+        }
+        func begin(_ start: Date) {
+            event("UserPromptSubmit")
+            sessions[sign.id]?.turnStart = start
+            if plain {
+                sessions[sign.id]?.setPhase(.working)
+                sessions[sign.id]?.activity = "Working"
+            }
+        }
+        switch sign.kind {
+        case .started:
+            if old?.isActive == true {
+                sessions[sign.id]?.setPhase(plain ? .working : .thinking)  // more from you in the same turn
+            } else {
+                hostedStarts[sign.id] = sign.date
+                begin(sign.date)
+            }
+        case .alive:
+            if old?.isActive == true {
+                sessions[sign.id]?.setPhase(.thinking)
+            } else {
+                begin(hostedStarts[sign.id] ?? sign.date)
+            }
+        case .asked(let permission):
+            event("Notification", ["notification_type": permission ? "permission_prompt" : "elicitation_dialog"])
+        case .ended:
+            // The app says so twice, a few seconds apart.
+            if let end = old?.turnEnd, old?.isActive == false, sign.date.timeIntervalSince(end) < 10 { return }
+            hostedStarts[sign.id] = nil
+            event("Stop")
+            sessions[sign.id]?.turnEnd = sign.date
+            if codexInFront { markSeen(sign.id) }
+        case .stopped:
+            hostedStarts[sign.id] = nil
+            event("Interrupt")
+        case .seen:
+            break
+        }
+        sessions[sign.id]?.updatedAt = sign.date
+    }
+
+    /// What the log leaves out, because you were looking at Codex at the time.
+    private func settleHosted() {
+        let inFront = codexInFront
+        for (id, s) in sessions where id.hasPrefix(Lookout.codexHosted) || id.hasPrefix(Lookout.codexCloud) {
+            if inFront, s.isActive { watched.insert(id) }
+            if s.phase == .waiting, inFront, Date().timeIntervalSince(s.phaseSince) > 5 {
+                sessions[id]?.setPhase(id.hasPrefix(Lookout.codexCloud) ? .working : .thinking)
+                sessions[id]?.activity = id.hasPrefix(Lookout.codexCloud) ? "Working" : ""
+                sessions[id]?.updatedAt = Date()
+            } else if s.isBusy, id.hasPrefix(Lookout.codexHosted),
+                      Date().timeIntervalSince(s.updatedAt) > (watched.contains(id) ? Self.watchedSilence : Self.hostedSilence) {
+                Self.interrupt(&sessions[id]!)
+                watched.remove(id)
+            }
+        }
+    }
+
     // MARK: Announcements (the island briefly opens itself for news)
 
     private func announceIfNeeded(old: Session?, new: Session) {
@@ -894,7 +1166,8 @@ final class SessionStore: ObservableObject {
 
     /// Interrupted turns never send Stop, so quiet sessions are put to bed after a while, and
     /// sessions that were never closed are let go of in the end. Antigravity says nothing when a
-    /// conversation is closed, so its sessions are let go of sooner: an hour after they last did anything.
+    /// conversation is closed, so its sessions are let go of sooner: an hour after they last did
+    /// anything. A finished turn you haven't been to see is held on to for a day.
     private func sweep() {
         let now = Date()
         for (id, s) in sessions {
@@ -907,7 +1180,7 @@ final class SessionStore: ObservableObject {
             case .working where quiet > 45 * 60: next.setPhase(.idle)
             case .waiting where quiet > 12 * 3600: next.setPhase(.idle)
             case .done where quiet > 20 * 60: next.setPhase(.idle)
-            case .idle where quiet > (s.agent == .antigravity ? 3600 : 6 * 3600):
+            case .idle where quiet > (s.unseen == true ? 24 * 3600 : s.quietLimit):
                 sessions[id] = nil
                 if followed == id { followed = nil }
                 continue
@@ -930,6 +1203,8 @@ final class SessionStore: ObservableObject {
             followed = e["session"] as? String
         case "_Open":
             openShowing()
+        case "_Agents":
+            showAgents?()
         case "_Quit":
             NSApp.terminate(nil)
         default:

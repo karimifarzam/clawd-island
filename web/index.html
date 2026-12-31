@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agents</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="application-name" content="Agents">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="headline" aria-live="polite"></h1>
+    <p id="subline"></p>
+  </header>
+  <p id="notice" role="status" hidden></p>
+  <div id="lanes"></div>
+  <div id="quiet"></div>
+  <section id="empty" hidden>
+    <p>Start something in Claude Code, Codex or Antigravity and it shows up here by itself.</p>
+    <p class="homes">
+      <button class="key" data-home="claude">Open Claude Code</button>
+      <button class="key" data-home="codex">Open Codex</button>
+      <button class="key" data-home="antigravity">Open Antigravity</button>
+    </p>
+  </section>
+  <details id="coverage" hidden>
+    <summary>What shows up here</summary>
+    <ul></ul>
+  </details>
+</main>
+<svg width="0" height="0" aria-hidden="true" class="defs">
+  <defs>
+    <linearGradient id="sparkle" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2e78f5"/><stop offset=".5" stop-color="#7373e6"/><stop offset="1" stop-color="#b873d1"/>
+    </linearGradient>
+  </defs>
+</svg>
+<script src="page.js"></script>
+</body>
+</html>

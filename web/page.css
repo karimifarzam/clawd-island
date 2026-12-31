@@ -1,0 +1,228 @@
+/* The page is as neutral as the window it mirrors. Colour belongs to the figures, and to the two
+   things worth noticing from across the room: amber for "needs you", green for "finished". */
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#ffffff, #1c1c1e);
+  --card: light-dark(#f4f4f6, #28282b);
+  --ink: light-dark(#1d1d1f, #f2f2f4);
+  --soft: light-dark(#66666c, #a1a1a8);
+  --ground: light-dark(#dcdce1, #434348);
+  --hover: light-dark(#0000000a, #ffffff0d);
+  --press: light-dark(#00000017, #ffffff1c);
+  --key: light-dark(#e5e5ea, #3a3a3f);
+  --call: light-dark(#fff1cf, #3d3118);
+  --call-ground: light-dark(#ebd8a6, #5e4d28);
+  --call-ink: light-dark(#7a4f00, #ffcb66);
+  --done: light-dark(#2e9e5b, #55c985);
+  --claude: #d97757;
+  --codex: light-dark(#5b5b61, #d0d0d5);
+  --antigravity: #4796e3;
+}
+
+/* Everything is measured in --u, which page.js sets (`fit`) to stay close to a pixel, as in the app:
+   a bigger window has room for more agents and more about each of them, rather than for bigger letters. */
+:root { --u: 1px; }
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+body {
+  background: var(--surface);
+  color: var(--ink);
+  font: calc(14 * var(--u))/1.3 -apple-system, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+main {
+  min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+  padding: calc(14 * var(--u)) calc(16 * var(--u)) calc(4 * var(--u));
+}
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 calc(14 * var(--u)); padding: 0 calc(14 * var(--u)) calc(14 * var(--u)); }
+h1 { font-size: calc(26 * var(--u)); line-height: 1.2; letter-spacing: calc(-.3 * var(--u)); font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
+#subline { font-size: calc(15 * var(--u)); color: var(--soft); }
+#notice { margin: 0 calc(14 * var(--u)) calc(16 * var(--u)); max-width: 60ch; }
+.defs { position: absolute; }
+
+/* What can be pressed looks it all the time, since a finger can't hover, and answers when it is */
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; touch-action: manipulation; }
+.key {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; gap: calc(6 * var(--u));
+  min-width: 44px; min-height: calc(32 * var(--u)); padding: 0 calc(13 * var(--u)); border-radius: calc(16 * var(--u));
+  background: var(--key); color: var(--ink); font-size: calc(13 * var(--u)); font-weight: 500; white-space: nowrap; user-select: none; -webkit-user-select: none;
+  transition: scale .12s;
+}
+/* Room for a finger: at least 44px tall, however small it looks */
+.key::before { content: ""; position: absolute; inset: min(0px, (32 * var(--u) - 44px) / 2) 0; }
+.key:active { scale: .97; background-image: linear-gradient(var(--press) 0 0); }
+:focus-visible { outline: 3px solid color-mix(in srgb, AccentColor 60%, transparent); outline-offset: 2px; border-radius: 6px; }
+.key:focus-visible { border-radius: calc(16 * var(--u)); }
+
+/* Headings */
+.heading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; min-height: calc(32 * var(--u)); padding: 0 calc(6 * var(--u)) 0 calc(20 * var(--u)); margin-bottom: calc(6 * var(--u)); color: var(--soft); }
+#quiet .heading { padding: 0 calc(14 * var(--u)); }
+.heading h2 { font-size: calc(13 * var(--u)); font-weight: 600; }
+
+/* Every row fills the width, and the rows of agents at work share out whatever height the rest
+   leaves. How many go in a row is worked out in page.js. Sixty columns divide by anything up to six. */
+#lanes, .shelf { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); margin-inline: calc(-6 * var(--u)); }
+#lanes { flex: 0 0 auto; align-content: start; }
+#lanes.busy { flex-grow: 1; align-content: stretch; }
+.lane, .sleeper { grid-column: span var(--span, 60); min-width: 0; margin: 0 calc(6 * var(--u)) calc(12 * var(--u)); background: var(--card); }
+.lane {
+  display: flex; flex-direction: column; gap: calc(12 * var(--u));
+  padding: calc(14 * var(--u)); border-radius: calc(16 * var(--u)); cursor: pointer;
+}
+@media (hover: hover) { .lane:hover, .sleeper:hover { background-image: linear-gradient(var(--hover) 0 0); } }
+.lane:active:not(:has(.key:active)), .sleeper:active { background-image: linear-gradient(var(--press) 0 0); }
+.top { display: flex; align-items: flex-start; gap: calc(12 * var(--u)); }
+.words { flex: 1; min-width: 0; display: grid; gap: calc(3 * var(--u)); }
+.name { font-size: calc(18 * var(--u)); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.line { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.line:empty { display: none; }
+.detail { margin-top: calc(4 * var(--u)); font-size: calc(15 * var(--u)); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.count { font-variant-numeric: tabular-nums; }
+.count::after { content: ""; width: calc(6 * var(--u)); height: calc(6 * var(--u)); border: solid; border-width: 0 calc(1.6 * var(--u)) calc(1.6 * var(--u)) 0; rotate: 45deg; translate: 0 -25%; }
+.count[aria-expanded=true]::after { rotate: 225deg; translate: 0 25%; }
+
+.meta { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-top: auto; font-size: calc(13 * var(--u)); color: var(--soft); white-space: nowrap; }
+.place { display: inline-flex; align-items: center; gap: calc(6 * var(--u)); min-width: 0; }
+.place span { overflow: hidden; text-overflow: ellipsis; }
+.place svg { width: calc(15 * var(--u)); height: calc(15 * var(--u)); flex: none; }
+.clock { font-variant-numeric: tabular-nums; }
+.tools { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tools:empty { display: none; }
+/* Side by side with others there may be no room for this. Better none of it than half. */
+.lane { container-type: inline-size; }
+@container (max-width: 28em) { .tools { display: none; } }
+.open { margin-left: auto; }
+
+/* The one that needs you */
+.lane.needsYou { background-color: var(--call); }
+.needsYou .line { color: var(--call-ink); font-weight: 500; }
+.needsYou .open { order: -1; margin: 0; font-weight: 600; background-color: var(--call-ink); color: var(--call); }
+.needsYou .key:not(.open) { background-color: var(--call-ground); }
+
+/* An agent with the whole width to itself: its plan goes beside its name */
+.lane.wide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; column-gap: calc(40 * var(--u)); }
+.wide .walkway { grid-column: 1 / -1; }
+.wide .top { display: contents; }
+.wide .words { grid-area: 2 / 1; }
+.wide .lately { grid-area: 3 / 1; contain: size; }
+.wide .meta { grid-area: 4 / 1; margin: 0; }
+.wide .count { grid-area: 2 / 2 / span 3; justify-self: end; align-self: start; }
+.wide .plan { grid-area: 2 / 2 / span 3; padding-right: calc(110 * var(--u)); }
+
+/* The track: one stretch for each step, the figure standing on the step it has come to. It is as
+   tall without ground as with it, so names side by side stand on one line. */
+.walkway { --size: calc(64 * var(--u)); height: calc(var(--size) * .75 + 5 * var(--u)); flex: none; }
+.walk { position: relative; height: calc(var(--size) * .75); }
+.figure { display: block; --wide: var(--size); width: var(--wide); height: calc(var(--size) * .75); }
+.walk .figure { position: absolute; left: clamp(0px, calc(var(--at, 0) * 100% - var(--wide) / 2), calc(100% - var(--wide))); transition: left .7s cubic-bezier(.3, 1.3, .5, 1); }
+.ground { display: flex; gap: calc(3 * var(--u)); height: calc(5 * var(--u)); }
+.ground.many { gap: 1px; }
+.ground i { flex: 1; border-radius: calc(2.5 * var(--u)); background: linear-gradient(var(--trail) 0 0) no-repeat 0 / 0 100% var(--ground); transition: background-size .4s; }
+.ground i.inProgress { background-size: 50% 100%; }
+.ground i.completed { background-size: 100% 100%; }
+.claude { --trail: var(--claude); } .codex { --trail: var(--codex); } .antigravity { --trail: var(--antigravity); }
+.lane.finished { --trail: var(--done); }
+.needsYou .ground i { background-color: var(--call-ground); }
+
+/* The plan, open to begin with */
+.plan { display: grid; gap: calc(8 * var(--u)); justify-items: start; align-content: start; flex: none; }
+.plan:empty { display: none; }
+.steps, .lately { list-style: none; padding: 0; }
+.steps { display: grid; gap: calc(8 * var(--u)); min-width: 0; max-width: 100%; }
+.steps li, .lately div { display: flex; gap: calc(9 * var(--u)); min-width: 0; overflow-wrap: anywhere; }
+.steps li::before, .lately div::before { content: "○"; width: calc(15 * var(--u)); flex: none; text-align: center; color: var(--soft); font-weight: 400; }
+.steps li span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.steps .completed, .steps .folded { color: var(--soft); }
+.steps .completed::before { content: "✓"; color: var(--done); font-weight: 600; }
+.steps .current { font-weight: 600; }
+.steps .current::before { content: "●"; color: var(--trail); }
+.needsYou .steps .current::before { color: var(--call-ink); }
+.steps .folded::before { content: none; }
+
+/* What it did before what it's doing now, newest first. It asks for no height of its own (or, for
+   an agent without a plan, for three of them) and fills what is left. What doesn't fit whole wraps
+   into a second column, past the edge, where it isn't seen. */
+.lately {
+  flex: 1 1 0px; min-height: calc(var(--least, 0) * 24 * var(--u)); overflow: hidden;
+  display: flex; flex-flow: column wrap; gap: calc(7 * var(--u)) 0; align-content: flex-start;
+  font-size: calc(13 * var(--u)); color: var(--soft);
+}
+.lately li { width: 100%; flex: none; }
+/* The first item never wraps, fit or not, so let that be nothing at all */
+.lately::before { content: ""; width: 100%; margin-bottom: calc(-7 * var(--u)); }
+.lately div::before { content: "•"; }
+.lately div span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lately b { display: block; font-weight: 600; margin: calc(6 * var(--u)) 0 calc(7 * var(--u)); }
+
+/* The quiet ones, each asleep beside its name */
+.sleeper { --size: calc(48 * var(--u)); display: flex; align-items: center; gap: calc(12 * var(--u)); padding: calc(10 * var(--u)) calc(14 * var(--u)); border-radius: calc(14 * var(--u)); user-select: none; -webkit-user-select: none; }
+.sleeper .figure { flex: none; }
+.sleeper div { min-width: 0; }
+.sleeper b { font-weight: 500; overflow-wrap: anywhere; margin-bottom: calc(2 * var(--u)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sleeper .place { font-size: calc(12 * var(--u)); color: var(--soft); max-width: 100%; }
+
+#empty { padding: 0 calc(14 * var(--u)); font-size: calc(15 * var(--u)); color: var(--soft); }
+#empty .figure { --size: calc(128 * var(--u)); margin-bottom: calc(20 * var(--u)); }
+.homes { display: flex; flex-wrap: wrap; gap: calc(8 * var(--u)); margin-top: calc(20 * var(--u)); }
+
+#coverage { margin: 0 calc(14 * var(--u)); color: var(--soft); font-size: calc(13 * var(--u)); }
+#coverage summary { cursor: pointer; width: fit-content; min-height: 44px; display: flex; align-items: center; gap: calc(10 * var(--u)); list-style: none; }
+#coverage summary::-webkit-details-marker { display: none; }
+#coverage summary::before { content: ""; width: calc(7 * var(--u)); height: calc(7 * var(--u)); border: solid; border-width: 0 calc(2 * var(--u)) calc(2 * var(--u)) 0; rotate: -45deg; }
+#coverage[open] summary::before { rotate: 45deg; }
+#coverage ul { list-style: none; padding: calc(8 * var(--u)) 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(320 * var(--u))), 1fr)); gap: calc(16 * var(--u)) calc(32 * var(--u)); }
+#coverage b { display: block; font-weight: 500; color: var(--ink); }
+#coverage .off b::after { content: " (not set up)"; font-weight: 400; color: var(--soft); }
+
+/* The app has gone: what's here is how things stood */
+.away #lanes, .away #quiet { opacity: .45; }
+.away .figure, .away .figure * { animation-play-state: paused !important; }
+
+@media (max-width: 660px) { main { padding-inline: 4px; } }
+
+/* Clawd: nine rectangles that move by whole pixels, with the same beats as on the island */
+.figure { overflow: visible; }
+.figure.art { background: left / auto 100% no-repeat; }
+.sleeping .figure, .sleeper .figure, #empty .figure { opacity: .72; }
+.figure rect { transform-box: fill-box; animation: 0s step-end infinite; }
+.figure g { animation: 0s step-end infinite; }
+.leg { transform-origin: top; } .torso { transform-origin: bottom; } .eye { transform-origin: bottom; }
+.sleeping .eye { height: 1px; y: 5px; }
+.sleeping .torso { animation: breathe 3s step-end infinite; } .sleeping .eye { animation: dip 3s step-end infinite; }
+.resting .eye { animation: blink 4.25s step-end infinite; }
+.thinking .torso { animation: breathe 2s step-end infinite; } .thinking .eye { animation: glance 5s step-end infinite; }
+.working .torso { animation: breathe .5s step-end infinite; } .working .eye { animation: dip .5s step-end infinite; }
+.working .leg:nth-of-type(odd) { animation: lift 1s step-end infinite; }
+.working .leg:nth-of-type(even) { animation: lift 1s step-end -.5s infinite; }
+.working .left { animation: raise 1s step-end infinite; } .working .right { animation: raise 1s step-end -.5s infinite; }
+.waiting .right { animation: wave .5s step-end infinite; } .waiting .body { animation: hop 1.5s step-end infinite; }
+.waiting .eye { animation: blink 4.25s step-end infinite; }
+.happy .left, .happy .right { transform: translateY(-2px); } .happy .eye { height: 1px; }
+.happy .body { animation: jump .75s step-end infinite; }
+@keyframes breathe { 0% { transform: none } 50% { transform: scaleY(.875) } }
+@keyframes dip { 0% { transform: none } 50% { transform: translateY(1px) } }
+@keyframes blink { 0% { transform: none } 96% { transform: scaleY(.5) } }
+@keyframes glance { 0%, 50% { transform: none } 20% { transform: translateX(-1px) } 70% { transform: translateX(1px) } }
+@keyframes lift { 0% { transform: scaleY(.5) } 25% { transform: none } }
+@keyframes raise { 0% { transform: translateY(-1px) } 25% { transform: none } }
+@keyframes wave { 0% { transform: translateY(-3px) } 50% { transform: translateY(-2px) } }
+@keyframes hop { 0%, 16.6% { transform: translateY(-1px) } 8.3% { transform: translateY(-2px) } 25% { transform: none } }
+@keyframes jump { 0%, 83% { transform: none } 16% { transform: translateY(-1px) } 33% { transform: translateY(-2px) } 66% { transform: translateY(-1px) } }
+
+/* Gemini's sparkle turns while Antigravity works, and twinkles when it's done */
+.spark { transform-origin: center; transform-box: fill-box; }
+.sleeping .spark { transform: scale(.86); }
+.thinking .spark { animation: turn 1.6s linear infinite; } .working .spark { animation: turn .6s linear infinite; }
+.happy .spark { animation: turn .75s linear infinite; }
+.resting .spark, .waiting .spark { animation: twinkle 2.4s ease-in-out infinite; }
+@keyframes turn { to { rotate: 90deg } }
+@keyframes twinkle { 0%, 90%, 100% { scale: 1 } 95% { scale: .78 } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::after { animation: none !important; transition: none !important; }
+}

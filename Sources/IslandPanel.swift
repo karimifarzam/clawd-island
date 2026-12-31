@@ -300,6 +300,9 @@ final class IslandPanelController: NSObject {
             return item
         }
 
+        menu.addItem(item("Show All Agents", #selector(showAgents)))
+        menu.addItem(item("Open All Agents in Browser", #selector(showPage)))
+        menu.addItem(.separator())
         menu.addItem(item("Keep Open", #selector(togglePinned), on: model.pinned))
         menu.addItem(item("Open for Updates", #selector(toggleAnnounce), on: store.announce))
 
@@ -334,6 +337,14 @@ final class IslandPanelController: NSObject {
         menu.addItem(.separator())
         menu.addItem(item("Quit Clawd Island", #selector(quit)))
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    @objc private func showAgents() {
+        store.showAgents?()
+    }
+
+    @objc private func showPage() {
+        store.showPage?()
     }
 
     @objc private func togglePinned() {

@@ -18,6 +18,10 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 
 *Taking turns: the island introduces the next session by name, then shows its progress.*
 
+![The Agents window: one session waiting for an answer, the rest at work](docs/agents.png)
+
+*The Agents window: every session in one place, and whichever needs you at the top.*
+
 ## What it does
 
 - **Shows whose session it is.** Clawd for Claude Code, your own pet for Codex, and Gemini's sparkle for Antigravity. Each acts out the same moods, and the spinner, progress ring and step list take that agent's colour. See [Codex and Antigravity](#codex-and-antigravity).
@@ -29,6 +33,7 @@ A little pixel Claude that lives in your MacBook's Dynamic Island and shows what
 - **Hover** it for the current activity, the full step list and your other live sessions. **Right-click** for the menu (including Quit).
 - **Click** it to go to the session it is showing: in the Claude desktop app if the session runs there or in Claude's cloud (on claude.ai if you don't have the desktop app), otherwise the terminal it was started from. With nothing going on, a click opens Claude Code: its page in the desktop app, or claude.ai/code without it. If your Codex pet or Gemini's sparkle is the one resting there, a click opens Codex or Antigravity instead.
 - **Takes turns** when several sessions are running. Every eight seconds the island moves on to the next one, scrolls its name through, blinks, and shows its progress. A session that needs you always jumps the queue. To follow just one, click it in the opened panel's session list or pick it from the right-click menu.
+- **Shows every agent in one place**, in a window or as a page in your browser: who needs you, who is at work and how far along, and what has finished since you last looked. See [All your agents](#all-your-agents).
 - **Shares the island.** When the island is empty, Clawd is inside it. When macOS shows something of its own there (Now Playing, a timer), he moves to a bubble just beside it and comes back afterwards.
 - **Adapts to other displays.** On a display without an island, such as a Studio Display, Clawd sits in the menu bar to the left of your icons, which is where macOS puts its own Live Activities there.
 - **Follows you to your iPhone**, if you set that up: a Live Activity in the phone's Dynamic Island and on its Lock Screen, pushed from your Mac. See [On your iPhone](#on-your-iphone-optional).
@@ -61,6 +66,27 @@ Two things to do once, by hand:
 - **Antigravity** reads its hooks when it starts, so restart it.
 
 Run it again after pulling changes: it rebuilds the app whenever the sources are newer than the last build.
+
+## All your agents
+
+A window, and a page in your browser, where every open session lives: Claude Code, Codex and Antigravity, on this Mac and in the cloud. The two always show the same.
+
+- **To open the window**, open Clawd Island from Spotlight or Finder, choose **Show All Agents** from the island's right-click menu, or click **Show all agents** in the opened island. While it is open the app has a Dock icon, with the number of agents that need you. ⌘Q closes the window and leaves the island; ⌥⌘Q quits the app.
+- **To open the page**, choose **Open All Agents in Browser** from the same menu, or click the compass in the window. After the first time, that browser can go straight to `http://localhost:25293`; bookmark it, or keep it as a pinned tab.
+
+What needs you comes first, in amber, with its question and a button that takes you there. Beside it is what's working, below that what has finished, and then the quiet ones, asleep. Every agent at work shows its plan, standing on the step it has come to, and under it what it did lately, as much as there is room for; tap the count beside its name to fold the plan away. Tap anywhere else on an agent to go to its session.
+
+Both fit as many agents on the screen as they can and leave none of it empty: a bigger window has room for more agents, and more about each of them, rather than for bigger letters. They are made for a touchscreen as much as a mouse. Nothing waits for the pointer to pass over it, and every button answers to a finger within 44 points.
+
+A finished session stays under **Finished** until you open it, send it something new, press **Clear**, or a day has passed.
+
+| | On this Mac | In the cloud |
+|---|---|---|
+| **Claude Code** | Everything | Everything, with [the relay](#cloud-sessions-optional) |
+| **Codex** | Everything, for what its own engine runs | Working, finished or needs you, while the Codex app is open. That includes **Work**, even on this Mac |
+| **Antigravity** | Everything, except when it waits for your permission | Can't be shown |
+
+Sessions that were already open when you installed the island show up too, by name and as working or quiet, until their next event fills in the rest.
 
 ## Uninstall
 
@@ -140,7 +166,9 @@ Tested with one iPhone (16 Pro Max, iOS 27.2) and in the iOS 27.2 simulator.
 
 Claude Code sessions in Claude's cloud can show up on the island as well, through a small relay you deploy to your own Cloudflare account (free plan). Each cloud session sends an encrypted summary of its progress to the relay, and a helper on your Mac hands it to the island. Setup is one script plus a paste into your cloud environment's settings; see [`relay/`](relay/README.md). The same relay can carry Codex or Antigravity sessions from another machine of yours, such as a server you work on over SSH.
 
-Codex cloud tasks (**Work in › Cloud**) and Antigravity's Remote Agents (**Remote** instead of **This Computer**) can't be shown: both are run from their maker's side, where no hook of yours is run. [`relay/`](relay/README.md#what-cant-be-shown) has the details.
+**Codex's cloud tasks need no relay.** They, and everything the Codex app calls Work, are run from OpenAI's side, where no hook of yours is run. The app logs when one starts, asks for something and ends, though, and the island follows that log. See [Codex and Antigravity](#codex-and-antigravity).
+
+Antigravity's Remote Agents (**Remote** instead of **This Computer**) can't be shown: they are run from Google's side and leave no trace on your Mac. [`relay/`](relay/README.md#what-cant-be-shown) has the details.
 
 ## Codex and Antigravity
 
@@ -164,6 +192,7 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 
 - Steps come from Codex's plan (`update_plan`). Codex offers that tool only when asked to: `codex exec -c tools.update_plan.enabled=true …`, or for every session, the app included, `[tools.update_plan]` with `enabled = true` in `~/.codex/config.toml`. Without it the Codex app still says what it is on, and the island shows that.
 - **Needs you** lights up when Codex asks permission to run something, or asks you a question.
+- Tasks that OpenAI runs (**Work**, on this Mac too, and **Work in › Cloud**) show up as working, needing you or finished, without steps or tool calls. A click opens the task in Codex, or on chatgpt.com for a Work conversation.
 - Stopping a turn by hand puts the pet straight to sleep (Codex says so; Claude Code doesn't).
 - `codex exec` ends its session as soon as its turn is done, so the island keeps showing **done** for a minute before letting the session go.
 - A click brings up the terminal a Codex CLI session runs in, or else the Codex app.
@@ -183,19 +212,39 @@ With nothing selected, the island shows the newest pet in `~/.codex/pets`, or el
 
 **Progress comes from hooks.** Claude Code's eight hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `PreCompact`, `SessionEnd`), and the matching events of Codex and Antigravity, run `clawd-hook`. It's a small C program that forwards the event's JSON to the app over a Unix socket at `~/.claude/clawd-island/island.sock`, with a note of which agent sent it. It always exits 0 and changes nothing: for Claude Code and Codex it prints nothing, and Antigravity, which expects an answer, gets the one that leaves things as they were (`allow` before a tool, which hands the call on to Antigravity's own permission rules). It takes about 2 ms, and returns at once if the island isn't running. Step counts are read from the plan and todo tool calls the agent makes.
 
-**Nothing leaves your Mac** unless you pair an iPhone. Without one the app makes no network connections at all, and it needs no permissions — no Accessibility, no Screen Recording. With one, each open session's title, project name, plan steps, current step and tool-call label go to Apple's push service on their way to your phone. The optional cloud relay only brings events in: a separate helper receives them from your own Cloudflare Worker, and nothing from your Mac's sessions goes out through it.
+**The rest comes from the agents' own records.** Every three seconds the app looks at what Claude Code (`~/.claude/sessions`), Codex (`~/.codex/session_index.jsonl`, `sqlite/codex.db`, `.codex-global-state.sqlite`, and the app's log in `~/Library/Logs/com.openai.codex`) and Antigravity (`~/.gemini/antigravity/conversation_summaries.db`) keep on this Mac, and reads what has changed. That gives it names, sessions no hook has reported, turns you stopped by hand, and the Codex tasks that OpenAI runs. It only ever reads them. None of these formats is documented, so an update to one of the apps can end this part; the hooks don't depend on it.
+
+**The page is served by the app itself**, to this Mac only: it listens on `127.0.0.1`, so nothing on your network can reach it. Your sessions are sent only to a browser that has the key the app hands over when it opens the page (kept in `~/.claude/clawd-island/page.key`), so another website you visit can't read them.
+
+**Nothing leaves your Mac** unless you pair an iPhone. Without one the app connects to nothing outside your Mac, and it needs no permissions — no Accessibility, no Screen Recording. With one, each open session's title (for some Codex tasks, how your first message began), project name, plan steps, current step and tool-call label go to Apple's push service on their way to your phone. The optional cloud relay only brings events in: a separate helper receives them from your own Cloudflare Worker, and nothing from your Mac's sessions goes out through it.
 
 **Sharing the island.** macOS draws its own Live Activities in a pill that grows out from the camera, and offers no API for how wide that pill currently is. But the window server will say which window would take a click at any point (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`), and the system's island takes clicks exactly where its pill is. Clawd Island probes along the band four times a second to find the pill's real edges, and sits one window level below it so the system's content always draws on top.
 
 **Other displays.** For displays without an island, the app owns a real but blank menu bar item. macOS keeps that slot clear of your other icons and of its own activity pill on every display, and reports where it put it; the app draws Clawd's pill over the slot on each island-less display. On the MacBook's own menu bar the item is just a little empty space.
 
-**Which session, and where it lives.** A session's title is read from the tail of its transcript, where Claude Code records it. The hook forwarder adds one line to each event saying where the session runs (the desktop app's id for it, or the terminal), which is what a click uses to open it.
+**Which session, and where it lives.** A session's title is the one you gave it, or else the one Claude Code came up with; both are read from the tail of its transcript. The hook forwarder adds one line to each event saying where the session runs (the desktop app's id for it, or the terminal), which is what a click uses to open it.
 
-**Animation is free.** Clawd's poses are discrete Core Animation keyframes played by the window server, so the app idles at roughly 0% CPU and about 18 MB while he marches.
+**Animation is cheap.** Clawd's poses are discrete Core Animation keyframes played by the window server, so marching takes next to nothing from the app itself. With five agents at work and the Agents window open at 2064 × 1293, the whole app was measured at about 3.5% of one core and 79 MB.
 
-The Mac app is about 3,500 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook). The iPhone app is in [`ios/`](ios).
+The Mac app is about 6,900 lines of Swift in [`Sources/`](Sources), plus the forwarder in [`hook/`](hook) and the page in [`web/`](web). The iPhone app is in [`ios/`](ios).
 
 ## Tuning
+
+To do without the page, or to have it at another port, and restart the app:
+
+```bash
+defaults write local.clawd.island page -bool false
+```
+
+```bash
+defaults write local.clawd.island pagePort 25300
+```
+
+To try a build without touching the island you have running, give it a home of its own. It shows the window and the page, no island, and reads its records and socket from that folder. The page needs a port of its own too:
+
+```bash
+CLAWD_ISLAND_HOME=/tmp/clawd-trial "build/Clawd Island.app/Contents/MacOS/ClawdIsland" -pagePort 25294
+```
 
 To keep the island out of sight until a session opens, as it used to be, and restart the app:
 
@@ -225,13 +274,14 @@ defaults write local.clawd.island overhang 2
 ## Limits
 
 - Only Claude Code, Codex and Antigravity sessions show up. Chats in the Claude app or on claude.ai, ChatGPT and Gemini do not send hook events.
-- Codex cloud tasks and Antigravity's Remote Agents don't show up: neither runs hooks. In the Codex app, choose **Work in › This computer**; in Antigravity, **This Computer**.
+- Codex tasks that OpenAI runs are known only from the Codex app's log, so the app has to be open, and there are gaps. With Codex in front, the end of a cloud task isn't logged: the island takes a minute of silence for it, without a **Done**. In a Work conversation only the first message's start is logged: later ones show up when they finish, or need you.
+- Antigravity's Remote Agents don't show up anywhere: they leave no trace on your Mac. Choose **This Computer** in Antigravity.
 - Antigravity has no hook for "waiting for your permission", so the island can't show that it needs you then; it shows the tool it's about to run. It does show when Antigravity asks you a question.
 - An Antigravity conversation outside a project has no folder, so the island calls it "Antigravity".
 - Codex's hooks only run once you've trusted them in Codex (`/hooks`).
-- A Codex pet kept in your ChatGPT account can be shown only after the Codex app has shown it on this Mac, which is when its artwork is downloaded. The island never downloads anything itself.
+- A Codex pet kept in your ChatGPT account can be shown only after the Codex app has shown it on this Mac, which is when its artwork is downloaded. Until then the Codex app's own first pet stands in. The island never downloads anything itself.
 - On iPhone, a Codex session shows a small terminal rather than your pet, and the card of a Codex or Antigravity session has nowhere to go when tapped.
-- A turn you interrupt sends no `Stop` event, so Clawd keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
+- A turn you interrupt sends no `Stop` event. For a session on this Mac, Claude Code's own record says so, and Clawd goes to sleep within about 15 seconds. In the cloud there is no such record, so he keeps working until the session goes quiet (10 minutes while thinking, 45 during a tool call) or you send another message.
 - Opening a session from a click works for sessions in the Claude desktop app and in Claude's cloud. For a session in a terminal, the click brings that terminal app forward but can't pick the tab.
 - On iPhone, only cloud sessions open the session itself. For one on your Mac, a tap or **Open Claude Code** opens claude.ai/code, and the session is there only if Remote Control is on for it.
 - On iPhone, nothing comes back from the phone: if you swipe the activity away, Clawd returns with the next long turn rather than straight away.

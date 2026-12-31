@@ -42,7 +42,10 @@ def title_from(transcript):
         with open(transcript, "rb") as f:
             f.seek(0, os.SEEK_END)
             f.seek(max(0, f.tell() - 300_000))
-            found = re.findall(r'"customTitle":("(?:[^"\\]|\\.)*")', f.read().decode("utf-8", "ignore"))
+            tail = f.read().decode("utf-8", "ignore")
+        # A name you gave the session wins over the one Claude came up with.
+        found = (re.findall(r'"customTitle":("(?:[^"\\]|\\.)*")', tail)
+                 or re.findall(r'"aiTitle":("(?:[^"\\]|\\.)*")', tail))
         return json.loads(found[-1]) if found else ""
     except Exception:
         return ""

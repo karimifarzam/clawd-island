@@ -25,6 +25,8 @@ fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Ship the uninstaller with the app, so it can be removed without this folder.
 cp scripts/hooks.py uninstall.sh "$APP/Contents/Resources/"
+# The page that shows every agent in the browser.
+cp -R web "$APP/Contents/Resources/web"
 
 cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

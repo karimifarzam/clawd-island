@@ -5,7 +5,7 @@ Sessions that run somewhere else can't reach the island's socket on your Mac. Th
 - **Claude Code sessions in Claude's cloud.**
 - **Codex or Antigravity on another machine of yours**, such as a server you work on over SSH.
 
-It can't show **Codex cloud tasks** or **Antigravity's Remote Agents**; see [What can't be shown](#what-cant-be-shown).
+It can't carry **Antigravity's Remote Agents**, and **Codex cloud tasks** don't need it; see [What can't be shown](#what-cant-be-shown).
 
 The relay also carries one thing the other way for the iPhone app, if you use it: the phone's new pairing code, after iOS has replaced it (usually when the phone restarts), so you don't have to pair again by hand. See [After a restart of the iPhone](../README.md#after-a-restart-of-the-iphone).
 
@@ -94,10 +94,10 @@ To see a pretend cloud session reach the island (it ends itself after 45 seconds
 
 ## What can't be shown
 
-- **Codex cloud tasks** (chats started with **Work in › Cloud**). They are run from OpenAI's side, and OpenAI's documentation says that side runs no command hooks and none from your own configuration; it offers hooks there only to managed workspaces, through an admin's MCP service. Nothing in the cloud machine gets to report.
+- **Codex cloud tasks** (chats started with **Work in › Cloud**, and Work on your Mac) can't be shown through the relay. They are run from OpenAI's side, and OpenAI's documentation says that side runs no command hooks and none from your own configuration; it offers hooks there only to managed workspaces, through an admin's MCP service. Nothing in the cloud machine gets to report.
 - **Antigravity's Remote Agents** (conversations started with **Remote**). The agent runs on Google's side and only sends its commands to the cloud machine. A `hooks.json` there is never read: tried with a hook that only logs the time, in `~/.gemini/config` and in `.agents`, over two turns of a remote conversation. Each conversation also gets a fresh machine, so nothing installed in one is there for the next.
 
-Both apps do know what those sessions are doing, but neither says so in a way another program on your Mac can follow.
+The Codex app does log on your Mac when one of its cloud tasks starts, needs you and ends, and the island follows that log, without the relay. Antigravity notes down nothing.
 
 ## Remove
 

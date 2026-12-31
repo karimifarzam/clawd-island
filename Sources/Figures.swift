@@ -23,12 +23,14 @@ extension Palette {
 struct FigureView: View {
     let agent: Agent
     let mood: Mood
+    /// Strikes the mood's pose without moving, for those who have asked macOS to reduce motion.
+    var still = false
 
     var body: some View {
         switch agent {
-        case .claude: ClawdView(mood: mood)
-        case .codex: CodexPetView(mood: mood)
-        case .antigravity: SparkleView(mood: mood)
+        case .claude: ClawdView(mood: mood, still: still)
+        case .codex: CodexPetView(mood: mood, still: still)
+        case .antigravity: SparkleView(mood: mood, still: still)
         }
     }
 }
@@ -87,7 +89,8 @@ extension GlyphView {
 ///
 /// The format is OpenAI's: a spritesheet of 192 × 208 cells, eight to a row and one row per
 /// state, each frame held for its own few milliseconds. The first nine rows are the states;
-/// newer sheets add two rows of the pet looking around, which the island has no use for.
+/// newer sheets add rows of the pet looking around, which the island has no use for, and the
+/// newest (17 rows) have fewer frames to a state, held for longer.
 /// The sheet is scaled down once, when first needed, to about the size the island draws it
 /// at, and every frame is trimmed to the part of its cell the pet actually fills.
 final class CodexPet {
@@ -107,6 +110,18 @@ final class CodexPet {
         .running: [120, 120, 120, 120, 120, 220],
         .review: [150, 150, 150, 150, 150, 280],
     ]
+    /// The same for a sheet of 17 rows.
+    private static let timing17: [Row: [Double]] = [
+        .idle: [2010, 990, 1260, 2340],
+        .runningRight: [120, 120, 120, 120],
+        .runningLeft: [120, 120, 120, 120],
+        .waving: [140, 140, 140, 280],
+        .jumping: [175, 175, 175, 315],
+        .failed: [280, 280, 280, 380],
+        .waiting: [225, 225, 225, 335],
+        .running: [180, 180, 180, 280],
+        .review: [225, 225, 225, 355],
+    ]
 
     /// The rows the island plays. Frames are trimmed to what these fill between them, so the
     /// pet keeps one size and one footing whatever it is doing.
@@ -124,6 +139,7 @@ final class CodexPet {
     /// A trimmed frame's width over its height.
     let aspect: CGFloat
     private let sheet: CGImage
+    private let timing: [Row: [Double]]
     private let cell: CGSize
     private let trim: CGRect
     private var cut: [Row: [CGImage]] = [:]
@@ -131,14 +147,15 @@ final class CodexPet {
     private init(source: Source, sheet: CGImage, rows: Int) {
         self.source = source
         self.sheet = sheet
+        timing = rows >= 17 ? Self.timing17 : Self.timing
         cell = CGSize(width: CGFloat(sheet.width / 8), height: CGFloat(sheet.height / rows))
-        trim = Self.filled(of: sheet, cell: cell, rows: rows)
+        trim = Self.filled(of: sheet, cell: cell, rows: rows, timing: timing)
         aspect = trim.width / trim.height
     }
 
     /// A row's frames, and how long to hold each, in seconds.
     func frames(_ row: Row) -> (images: [CGImage], seconds: [Double]) {
-        let timing = Self.timing[row] ?? [150]
+        let timing = timing[row] ?? [150]
         if cut[row] == nil {
             cut[row] = timing.indices.compactMap { column in
                 sheet.cropping(to: trim.offsetBy(dx: CGFloat(column) * cell.width, dy: CGFloat(row.rawValue) * cell.height))
@@ -148,8 +165,21 @@ final class CodexPet {
         return (images, Array(timing.prefix(images.count)).map { $0 / 1000 })
     }
 
+    /// A row's frames side by side as a PNG, for the page in the browser.
+    func strip(_ row: Row) -> Data? {
+        let images = frames(row).images
+        guard let first = images.first,
+              let context = CGContext(data: nil, width: first.width * images.count, height: first.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        for (i, image) in images.enumerated() {
+            context.draw(image, in: CGRect(x: i * first.width, y: 0, width: first.width, height: first.height))
+        }
+        return context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+
     /// The part of a cell that the pet's poses fill, across the rows the island plays.
-    private static func filled(of sheet: CGImage, cell: CGSize, rows: Int) -> CGRect {
+    private static func filled(of sheet: CGImage, cell: CGSize, rows: Int, timing: [Row: [Double]]) -> CGRect {
         let whole = CGRect(origin: .zero, size: cell)
         let width = sheet.width, height = sheet.height
         let w = Int(cell.width), h = Int(cell.height)
@@ -544,14 +574,17 @@ final class CodexPet {
 
 struct CodexPetView: NSViewRepresentable {
     var mood: Mood
+    var still = false
 
     func makeNSView(context: Context) -> PetSprite {
         let view = PetSprite()
+        view.still = still
         view.mood = mood
         return view
     }
 
     func updateNSView(_ view: PetSprite, context: Context) {
+        view.still = still
         view.mood = mood
     }
 }
@@ -633,14 +666,17 @@ final class PetSprite: GlyphView {
 
 struct SparkleView: NSViewRepresentable {
     var mood: Mood
+    var still = false
 
     func makeNSView(context: Context) -> SparkleGlyph {
         let view = SparkleGlyph()
+        view.still = still
         view.mood = mood
         return view
     }
 
     func updateNSView(_ view: SparkleGlyph, context: Context) {
+        view.still = still
         view.mood = mood
     }
 }
